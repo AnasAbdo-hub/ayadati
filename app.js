@@ -17,13 +17,23 @@ const KIND = { client: 'عميل', breeder: 'مربي' };
 const LOCN = { clinic: 'العيادة', bag: 'الشنطة' };
 
 // ---------- actions ----------
-async function tx(fn) {
-  const d = L.draft(ctx); const result = fn(d); const ops = d.ops();
-  await DB.commit(db, ops); L.applyOps(S, ops); return result;
+// Every write goes through one queue: the next draft is built only after the previous commit is applied to memory,
+// so two quick taps can never read the same stale stock.
+let txQ = Promise.resolve();
+function tx(fn) {
+  const run = async () => { const d = L.draft(ctx); const result = fn(d); const ops = d.ops(); await DB.commit(db, ops); L.applyOps(S, ops); return result; };
+  const p = txQ.then(run, run); txQ = p.catch(() => {}); return p;
 }
 async function saveSettings(patch) { S.settings = { ...S.settings, ...patch }; await DB.commit(db, [], S.settings); }
 function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = 'show' + (bad ? ' bad' : ''); clearTimeout(toast.t); toast.t = setTimeout(() => t.className = '', bad ? 4200 : 2200); }
-async function guard(fn) { try { return await fn(); } catch (e) { if (e instanceof AppError) toast(e.message, true); else { console.error(e); toast('حصل خطأ غير متوقع: ' + (e.message || e), true); } return undefined; } }
+// One action at a time: a second tap while one is running is ignored (no duplicate sale, payment, transfer...).
+let busy = false;
+async function guard(fn) {
+  if (busy) return undefined;
+  busy = true; document.body.classList.add('busy');
+  try { return await fn(); } catch (e) { if (e instanceof AppError) toast(e.message, true); else { console.error(e); toast('حصل خطأ غير متوقع: ' + (e.message || e), true); } return undefined; }
+  finally { busy = false; document.body.classList.remove('busy'); }
+}
 
 // ---------- sheet ----------
 function sheet(html, onMount) {
@@ -534,8 +544,17 @@ async function seedDemo() {
     if (!location.hash) location.hash = '#/home';
     route(); showLock();
     if (params.has('lock') && S.settings.pinOn) showLock();
-    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
-    window.__app = { get S() { return S; }, L, tx, saveSettings };
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      const hadCtl = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.register('sw.js').then(r => r.update().catch(() => { })).catch(() => { });
+      // New version took over: reload once, unless he is in the middle of a cart or a form (then just tell him).
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadCtl) return;
+        const mid = busy || $('#sheet-root').firstChild || /^#\/(sell|purchase)/.test(location.hash);
+        if (mid) toast('في نسخة جديدة. اقفل التطبيق وافتحه تاني لتحديثه'); else location.reload();
+      });
+    }
+    window.__app = { get S() { return S; }, L, tx, saveSettings, loadFresh: () => DB.loadState(db) };
   } catch (e) {
     console.error(e);
     $('#app').innerHTML = `<div class="boot"><div class="err">تعذر فتح قاعدة البيانات على المتصفح ده: ${esc(e.message || e)}</div><p>لو بتفتح من واجهة معاينة داخل تطبيق (زي واتساب)، افتح الرابط في Chrome أو Safari.</p></div>`;

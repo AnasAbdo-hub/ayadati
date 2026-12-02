@@ -68,3 +68,5 @@ nav.tabs a.sell-tab svg{stroke:#fff}nav.tabs a.sell-tab b{color:var(--g);font-we
 .empty{text-align:center;color:var(--mu);padding:26px 10px}
 pre.small{font-size:12px;direction:ltr;white-space:pre-wrap;word-break:break-all}
 @media (min-width:700px){#app{margin-top:10px;border-inline:1px solid var(--ln)}}
+
+body.busy .btn{opacity:.7}
