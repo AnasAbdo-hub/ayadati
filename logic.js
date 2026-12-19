@@ -93,7 +93,7 @@ export function saveProduct(d, input) {
     if (hasBatches) throw new AppError('UPP_LOCKED', 'مينفعش تغيّر عدد الوحدات في العبوة بعد ما يبقى للمنتج مخزون أو دفعات');
   }
   const p = { id: input.id || d.id('p'), name: input.name.trim(), category: (input.category || '').trim(), note: String(input.note ?? existing?.note ?? '').trim(),
-    status: (input.status ?? existing?.status ?? '') === 'ordered' ? 'ordered' : '',
+    status: ['ordered', 'hold'].includes(input.status ?? existing?.status ?? '') ? (input.status ?? existing?.status) : '',
     packUnit: input.packUnit.trim(), baseUnit: input.baseUnit.trim(),
     unitsPerPack: input.unitsPerPack, pricePack: input.pricePack ?? null, priceBase: input.priceBase ?? null, openedDays: input.openedDays ?? null,
     minPacks: input.minPacks ?? 0, archived: !!input.archived, createdAt: existing?.createdAt || d.ctx.now() };
@@ -187,7 +187,8 @@ export function importProductList(d, list, { supplier = 'رصيد افتتاحي
         rowNo, name,
         category: raw(r.category), latin: raw(r.latin),
         note: [raw(r.note), raw(r.flag)].filter(Boolean).join(' — '),
-        status: r.status === 'ordered' ? 'ordered' : '',
+        // hold = the name, pack size or unit is not established, so no opening balance may be written for it
+        status: r.hold === true || r.status === 'hold' ? 'hold' : (r.status === 'ordered' ? 'ordered' : ''),
         packUnit: raw(r.pack) || 'علبة', baseUnit: raw(r.base) || 'وحدة',
         upp, qty, price,
       });
@@ -200,14 +201,14 @@ export function importProductList(d, list, { supplier = 'رصيد افتتاحي
   for (const r of rows) {
     const p = saveProduct(d, { name: r.name, category: r.category, note: r.note, status: r.status, packUnit: r.packUnit, baseUnit: r.baseUnit, unitsPerPack: r.upp, pricePack: r.price });
     created.push(p);
-    if (r.status !== 'ordered' && r.qty > 0 && r.price != null) lines.push({ productId: p.id, packs: r.qty, costPack: r.price });
+    if (p.status === '' && r.qty > 0 && r.price != null) lines.push({ productId: p.id, packs: r.qty, costPack: r.price });
   }
   let purchaseId = null, total = 0;
   if (lines.length) {
     total = lines.reduce((a, l) => a + l.costPack * l.packs, 0); // same arithmetic receivePurchase uses: costPack per pack x packs
     purchaseId = receivePurchase(d, { supplier, date, lines, paid: total, note });
   }
-  return { created, skipped, purchaseId, total, orderedCount: created.filter(p => p.status === 'ordered').length };
+  return { created, skipped, purchaseId, total, orderedCount: created.filter(p => p.status === 'ordered').length, heldCount: created.filter(p => p.status === 'hold').length };
 }
 
 export function unitPrice(p, unit) { // piasters per chosen unit
