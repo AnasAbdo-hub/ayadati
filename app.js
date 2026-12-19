@@ -75,7 +75,8 @@ const dateStr = d => d ? fmtDate(d) : 'بدون';
 // ---------- state for flows ----------
 let cart = { location: 'clinic', customerId: '', lines: [], mode: 'cash', paid: '' };
 let pcart = { supplier: '', date: '', lines: [], paid: '' };
-let stockLoc = 'clinic', stockQ = '', pickQ = '', period = 'today', takeLoc = 'clinic';
+let stockLoc = 'clinic', stockQ = '', pickQ = '', sellCat = '', catSel = '', period = 'today', takeLoc = 'clinic';
+let pendingList = null;
 
 // ---------- bulk product entry ----------
 let bulk = { rows: [] };
@@ -140,7 +141,8 @@ screens.sell = () => {
   const loc = cart.location;
   const t = today();
   const qn = pickQ.trim().toLowerCase();
-  const prods = Object.values(S.products).filter(p => !p.archived && L.sellableOf(S, p.id, loc, t) > 0 && (!qn || p.name.toLowerCase().includes(qn))).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const prods = Object.values(S.products).filter(p => !p.archived && L.sellableOf(S, p.id, loc, t) > 0 && (!sellCat || (p.category || '') === sellCat) && (!qn || p.name.toLowerCase().includes(qn))).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const sellCats = L.categoryCounts(Object.values(S.products).filter(p => L.sellableOf(S, p.id, loc, t) > 0)).filter(c => c.category !== 'بدون تصنيف');
   const lines = cart.lines.map((l, i) => {
     const p = S.products[l.productId]; const av = L.sellableOf(S, p.id, loc, t);
     return `<div class="cartline" data-i="${i}"><div class="row sp"><b>${esc(p.name)}</b><button class="btn sm ghost" data-a="rm-line" data-i="${i}">حذف</button></div>
@@ -158,7 +160,8 @@ screens.sell = () => {
       ${cart.mode === 'credit' ? `<label class="f">المدفوع دلوقتي (اتركه فاضي = لا شيء)<input inputmode="decimal" class="num-in" data-f="paid" value="${esc(cart.paid)}" placeholder="0"></label>` : ''}</div>
     <div class="sumbar"><div class="row sp"><span>الإجمالي</span><b class="num" id="tot" style="font-size:22px"></b></div><div class="row sp hint" id="dueRow"></div><button class="btn" data-a="checkout" style="margin-top:8px">تأكيد البيع</button></div>` : ''}
     <div class="card"><h2>المنتجات المتاحة في ${LOCN[loc]}</h2><input data-f="pick" placeholder="ابحث باسم المنتج" value="${esc(pickQ)}" style="margin-bottom:6px">
-      <div class="list">${prods.map(p => `<button class="item" data-a="add" data-id="${p.id}"><div class="grow"><div class="t">${esc(p.name)}</div><div class="s">${fmtQty(p, L.sellableOf(S, p.id, loc, t))} · ${M(L.unitPrice(p, 'pack'))} / ${esc(p.packUnit)}</div></div><span class="badge">+ أضف</span></button>`).join('') || '<div class="empty">مفيش منتجات متاحة للبيع</div>'}</div></div>`;
+      ${sellCats.length ? `<div class="chips" style="margin-bottom:8px"><button class="chip ${!sellCat ? 'on' : ''}" data-a="sell-cat" data-v="">الكل</button>${sellCats.map(c => `<button class="chip ${sellCat === c.category ? 'on' : ''}" data-a="sell-cat" data-v="${esc(c.category)}">${esc(c.category)} <span class="cn">${c.count}</span></button>`).join('')}</div>` : ''}
+      <div class="list">${prods.map(p => `<button class="item" data-a="add" data-id="${p.id}"><div class="grow"><div class="t">${esc(p.name)}</div><div class="s">${fmtQty(p, L.sellableOf(S, p.id, loc, t))} · ${M(L.unitPrice(p, 'pack'))} / ${esc(p.packUnit)}</div>${p.note ? `<div class="s note">${esc(p.note)}</div>` : ''}</div><span class="badge">+ أضف</span></button>`).join('') || '<div class="empty">مفيش منتجات متاحة للبيع</div>'}</div></div>`;
   return shell('بيع جديد', body, { tab: 'sell' });
 };
 function cartTotals() {
@@ -200,7 +203,19 @@ screens.stock = () => {
   return shell('المخزون', `
     <div class="seg"><button class="${stockLoc === 'clinic' ? 'on' : ''}" data-a="stock-loc" data-v="clinic">العيادة</button><button class="${stockLoc === 'bag' ? 'on' : ''}" data-a="stock-loc" data-v="bag">الشنطة</button></div>
     <div class="row"><input data-f="stockq" placeholder="ابحث عن منتج" value="${esc(stockQ)}"><a class="btn sm" href="#/product-edit/new" style="text-decoration:none;white-space:nowrap">+ منتج</a><a class="btn sm sec" href="#/products-bulk" style="text-decoration:none;white-space:nowrap">دفعة</a></div>
-    <div class="card"><div class="list">${ps.map(p => { const q2 = L.stockOf(S, p.id, stockLoc); return `<a class="item" href="#/product/${p.id}" style="text-decoration:none;color:inherit"><div class="grow"><div class="t">${esc(p.name)}</div><div class="s">${stockBadges(p, stockLoc)}${p.openedDays ? `بعد الفتح ${p.openedDays} يوم` : ''}</div></div><span class="num" style="color:${q2 ? 'inherit' : 'var(--mu)'}">${fmtQty(p, q2)}</span></a>`; }).join('') || '<div class="empty">مفيش منتجات. اضغط + منتج</div>'}</div></div>`, { tab: 'stock' });
+    <div class="card"><div class="list">${ps.map(p => { const q2 = L.stockOf(S, p.id, stockLoc); const ord = p.status === 'ordered' && q2 === 0; const hld = p.status === 'hold'; return `<a class="item" href="#/product/${p.id}" style="text-decoration:none;color:inherit"><div class="grow"><div class="t">${esc(p.name)}${ord ? ' <span class="badge amb">عند المورد</span>' : ''}${hld ? ' <span class="badge red">راجع بياناته</span>' : ''}</div><div class="s">${stockBadges(p, stockLoc)}${p.openedDays ? `بعد الفتح ${p.openedDays} يوم` : ''}${p.category ? ' · ' + esc(p.category) : ''}</div>${p.note ? `<div class="s note">${esc(p.note)}</div>` : ''}</div><span class="num" style="color:${q2 ? 'inherit' : 'var(--mu)'}">${fmtQty(p, q2)}</span></a>`; }).join('') || '<div class="empty">مفيش منتجات. اضغط + منتج</div>'}</div></div>`, { tab: 'stock' });
+};
+
+// Counter screen: pick a category, see what's in it with stock and the usage note, add straight to the invoice.
+screens.categories = () => {
+  const t = today();
+  const cs = L.categoryCounts(Object.values(S.products));
+  if (!cs.length) return shell('الأصناف بالتصنيف', '<div class="card"><div class="empty">مفيش منتجات مسجلة. ابدأ من المخزون أو استورد قائمة الرف.</div></div>', { back: true, tab: 'stock' });
+  const cur = cs.some(c => c.category === catSel) ? catSel : cs[0].category;
+  const items = L.productsInCategory(Object.values(S.products), cur);
+  return shell('الأصناف بالتصنيف', `
+    <div class="chips">${cs.map(c => `<button class="chip ${c.category === cur ? 'on' : ''}" data-a="pick-cat" data-v="${esc(c.category)}">${esc(c.category)} <span class="cn">${c.count}</span></button>`).join('')}</div>
+    <div class="card"><h2>${esc(cur)} <small class="hint">${items.length} صنف</small></h2><div class="list">${items.map(p => { const av = L.sellableOf(S, p.id, 'clinic', t); return `<div class="item" style="cursor:default"><div class="grow"><div class="t">${esc(p.name)}${p.status === 'ordered' && L.stockOf(S, p.id) === 0 ? ' <span class="badge amb">عند المورد</span>' : ''}</div><div class="s">${av > 0 ? 'متاح ' + fmtQty(p, av) + ' · ' + M(L.unitPrice(p, 'pack')) + ' / ' + esc(p.packUnit) : 'مفيش رصيد في العيادة'}</div>${p.note ? `<div class="s note">${esc(p.note)}</div>` : ''}</div>${av > 0 ? `<button class="btn sm" data-a="cat-add" data-id="${p.id}">أضف للفاتورة</button>` : ''}</div>`; }).join('') || '<div class="empty">مفيش أصناف في التصنيف ده</div>'}</div></div>`, { back: true, tab: 'stock' });
 };
 screens.product = id => {
   const p = S.products[id]; if (!p) return screens.stock(); const t = today();
@@ -220,7 +235,11 @@ screens['product-edit'] = id => {
   const v = x => x == null ? '' : M(x);
   return shell(id === 'new' ? 'منتج جديد' : 'تعديل المنتج', `<form class="form card" id="pf" onsubmit="return false">
     <label class="f">اسم المنتج<input name="name" value="${esc(p.name)}" required autocomplete="off"></label><div class="hits" id="namehits"></div>
-    <label class="f">التصنيف (اختياري)<input name="category" value="${esc(p.category)}" placeholder="مضاد حيوي، لقاح، فيتامين…"></label>
+    <label class="f">التصنيف<input name="category" value="${esc(p.category)}" list="cats" placeholder="اختر من القايمة أو اكتب"></label>
+    <datalist id="cats">${L.CATEGORIES.map(c => `<option value="${esc(c)}"></option>`).join('')}</datalist>
+    <div class="chips" style="margin:-4px 0 10px">${L.CATEGORIES.map(c => `<button type="button" class="chip ${p.category === c ? 'on' : ''}" data-a="set-cat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+    <label class="f">ملاحظة الاستخدام (بتظهر لك وانت بتختار الصنف)<textarea name="note" rows="2" placeholder="مثال: للالتهابات التنفسية — 1 مل لكل 10 كجم">${esc(p.note || '')}</textarea></label>
+    <label class="f">حالة الصنف<select name="status"><option value="" ${p.status !== 'ordered' ? 'selected' : ''}>في إيدي</option><option value="ordered" ${p.status === 'ordered' ? 'selected' : ''}>مدفوع عند المورد ولسه مستلمتوش</option><option value="hold" ${p.status === 'hold' ? 'selected' : ''}>بياناته مش مؤكدة (من غير رصيد)</option></select></label>
     <div class="grid2"><label class="f">اسم العبوة<input name="packUnit" value="${esc(p.packUnit)}"></label><label class="f">اسم الوحدة الصغرى<input name="baseUnit" value="${esc(p.baseUnit)}"></label></div>
     <label class="f">عدد الوحدات في العبوة<input name="upp" inputmode="numeric" class="num-in" value="${p.unitsPerPack}" ${locked ? 'disabled' : ''}></label>
     ${locked ? '<div class="hint">مقفول لأن للمنتج دفعات. لتغييره سجّل منتج جديد.</div>' : '<div class="hint">مثال: زجاجة 100 مل → 100. علبة 10 أقراص → 10. لو بتبيع العبوة بس اكتب 1.</div>'}
@@ -241,7 +260,15 @@ screens['products-bulk'] = () => {
     </div>
     <div class="sumbar"><button class="btn" data-a="bulk-save">حفظ الكل</button><div class="hint" style="margin-top:6px">لو في صف فيه خطأ، مفيش حاجة بتتحفظ خالص لحد ما تصححه.</div></div>`, { back: true, tab: 'stock' });
 };
+// Import a shelf list (JSON): products plus one opening-stock purchase. Nothing that already exists is overwritten.
+screens['import-list'] = () => shell('استيراد قائمة أصناف', `
+  <div class="card"><h2>الملف</h2>
+    <div class="hint">اختار ملف <b>JSON</b> فيه قائمة الأصناف (اسم، تصنيف، عبوة، وحدة، عدد الوحدات، الكمية، سعر العبوة، ملاحظة). الأسماء اللي عندك بالفعل بتتخطى ومش بتتكتب فوقها، والكميات بتدخل كرصيد افتتاحي بسعر الشراء اللي في الملف.</div>
+    <input type="file" id="listFile" accept="application/json,.json"><button class="btn ghost" data-a="pick-list" style="margin-top:8px">اختيار الملف ومراجعته</button></div>
+  <div id="listPrev"></div>`, { back: true, tab: 'more' });
 screens.more = () => shell('المزيد', `<div class="menu">
+  <a href="#/categories">الأصناف بالتصنيف<small>حد جاي شاك في حاجة؟ اختار التصنيف</small></a>
+  <a href="#/import-list">استيراد قائمة أصناف<small>من ملف بدل ما تكتبهم بإيدك</small></a>
   <a href="#/products-bulk">إضافة منتجات دفعة<small>صفوف وأعمدة</small></a>
   <a href="#/purchase">شراء من مورد<small>فاتورة وإدخال دفعات</small></a>
   <a href="#/bag">عهدة الشنطة<small>صرف وتسوية ميداني</small></a>
@@ -460,13 +487,17 @@ A.period = el => { period = el.dataset.v; rerender(); };
 A['save-product'] = async el => {
   const f = $('#pf'); const g = n => f.querySelector(`[name="${n}"]`); const opt = (n, fn) => { const v = g(n).value.trim(); return v === '' ? null : fn(v); };
   const id = el.dataset.id; const ex = id !== 'new' ? S.products[id] : null;
-  const input = { id: ex?.id, name: g('name').value, category: g('category').value, packUnit: g('packUnit').value, baseUnit: g('baseUnit').value,
+  const input = { id: ex?.id, name: g('name').value, category: g('category').value, note: g('note')?.value ?? '', status: g('status')?.value ?? '', packUnit: g('packUnit').value, baseUnit: g('baseUnit').value,
     unitsPerPack: g('upp').disabled ? ex.unitsPerPack : toInt(g('upp').value), pricePack: opt('pricePack', toPi), priceBase: opt('priceBase', toPi), openedDays: opt('openedDays', toInt), minPacks: opt('minPacks', toInt) || 0 };
   if (input.unitsPerPack === 1 && input.baseUnit === 'وحدة') input.baseUnit = input.packUnit;
   const dup = L.findProductByName(S.products, input.name, ex?.id);
   if (dup) return sheet(`<h3>المنتج موجود بالفعل</h3><div class="warn">«${esc(dup.name)}» مسجّل عندك. مش هيتضاف تاني — عدّل الموجود بدل ما تعمل واحد جديد.</div><button class="btn" data-a="open-product" data-id="${dup.id}" style="margin-top:10px">افتح المنتج الموجود</button><button class="btn ghost" data-a="close" style="margin-top:8px">رجوع</button>`);
   const p = await tx(d => L.saveProduct(d, input)); toast('تم حفظ المنتج'); location.hash = '#/product/' + p.id;
 };
+A['sell-cat'] = el => { sellCat = el.dataset.v || ''; rerender(); };
+A['pick-cat'] = el => { catSel = el.dataset.v || ''; rerender(); };
+A['cat-add'] = el => { A.add(el); location.hash = '#/sell'; };
+A['set-cat'] = el => { const i = document.querySelector('[name="category"]'); if (i) i.value = el.dataset.v; document.querySelectorAll('.chip[data-a="set-cat"]').forEach(b => b.classList.toggle('on', b === el)); };
 A['bulk-add'] = el => { bulkGrow(+el.dataset.n || 5); };
 A['bulk-clear'] = el => { const i = +el.dataset.r; bulk.rows[i] = bulkEmptyRow(); document.querySelectorAll(`[data-r="${i}"][data-bf]`).forEach(inp => { inp.value = inp.dataset.bf === 'upp' ? '1' : inp.dataset.bf === 'packUnit' ? 'علبة' : inp.dataset.bf === 'baseUnit' ? 'وحدة' : ''; }); bulkStatus(i); };
 A['bulk-go'] = () => { closeSheet(); location.hash = '#/stock'; };
@@ -533,6 +564,39 @@ A['share-backup'] = async () => {
   const { blob, name } = backupBlob(); const file = new File([blob], name, { type: 'application/json' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'نسخة احتياطية عيادتي' }); await saveSettings({ lastBackup: nowLocal() }); rerender(); }
   else toast('المشاركة غير مدعومة هنا. استخدم زر التصدير', true);
+};
+A['pick-list'] = async () => {
+  const f = $('#listFile').files[0]; if (!f) return toast('اختار الملف الأول', true);
+  let obj; try { obj = JSON.parse(await f.text()); } catch { return toast('الملف مش JSON سليم', true); }
+  const list = Array.isArray(obj) ? obj : obj.products;
+  if (!Array.isArray(list) || !list.length) return toast('الملف مافيهوش قائمة منتجات', true);
+  const isDup = r => !!L.findProductByName(S.products, String(r.name || '').trim());
+  const fresh = list.filter(r => !isDup(r)); const dups = list.filter(isDup);
+  const ordered = fresh.filter(r => r.status === 'ordered');
+  const held = fresh.filter(r => r.hold === true || r.status === 'hold');
+  const withQty = fresh.filter(r => r.status !== 'ordered' && !(r.hold === true || r.status === 'hold') && Number(r.qty) > 0);
+  const noPrice = withQty.filter(r => r.price == null || String(r.price).trim() === '');
+  const flagged = fresh.filter(r => String(r.flag || '').trim() !== '');
+  pendingList = list;
+  $('#listPrev').innerHTML = `<div class="card"><h2>المراجعة</h2>
+    <div class="ok">${fresh.length} صنف جديد هيتضاف · ${withQty.length - noPrice.length} منهم برصيد افتتاحي${ordered.length ? ` · ${ordered.length} مدفوع عند المورد` : ''}${held.length ? ` · ${held.length} بياناته مش مؤكدة (من غير رصيد)` : ''}</div>
+    ${dups.length ? `<div class="warn" style="margin-top:8px">${dups.length} اسم موجود عندك وهيتخطى: ${dups.slice(0, 6).map(r => esc(r.name)).join(' · ')}${dups.length > 6 ? ' …' : ''}</div>` : ''}
+    ${noPrice.length ? `<div class="warn" style="margin-top:8px">${noPrice.length} صنف كميته مكتوبة ومفيش له سعر: هيتضاف من غير رصيد.</div>` : ''}
+    ${flagged.length ? `<div class="warn" style="margin-top:8px">${flagged.length} صنف عليه ملاحظة محتاج تأكيد بعد الاستيراد: ${flagged.slice(0, 8).map(r => esc(r.name)).join(' · ')}${flagged.length > 8 ? ' …' : ''}</div>` : ''}
+    <button class="btn" data-a="do-import" style="margin-top:10px">تأكيد الاستيراد</button>
+    <div class="hint" style="margin-top:6px">لو في صف فيه مشكلة، مفيش حاجة بتتسجل خالص.</div></div>`;
+};
+A['do-import'] = async () => {
+  if (!pendingList) return toast('اختار الملف الأول', true);
+  const list = pendingList;
+  const res = await tx(d => L.importProductList(d, list));
+  pendingList = null;
+  const ordered = res.created.filter(p => p.status === 'ordered');
+  const heldCreated = res.created.filter(p => p.status === 'hold');
+  sheet(`<h3>تم الاستيراد</h3><div class="ok">${res.created.length} صنف اتضاف${res.skipped.length ? ` · ${res.skipped.length} اتخطى لأنهم موجودين` : ''}${res.purchaseId ? ` · رصيد افتتاحي ${M(res.total)} ج` : ''}${ordered.length ? ` · ${ordered.length} مسجل عند المورد` : ''}${heldCreated.length ? ` · ${heldCreated.length} من غير رصيد لحد ما تراجع بياناته` : ''}</div>
+    <div class="list" style="margin-top:8px">${res.created.slice(0, 8).map(p => `<div class="item" style="cursor:default"><div class="grow"><div class="t">${esc(p.name)}</div><div class="s">${esc(p.category || 'بدون تصنيف')}</div></div></div>`).join('')}${res.created.length > 8 ? `<div class="hint">و ${res.created.length - 8} كمان</div>` : ''}</div>
+    <button class="btn" data-a="bulk-go" style="margin-top:10px">روح للمخزون</button>`);
+  rerender();
 };
 A.import = async () => {
   const f = $('#importFile').files[0]; if (!f) return toast('اختر الملف الأول', true);
