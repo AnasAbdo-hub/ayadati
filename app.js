@@ -82,8 +82,8 @@ let bulk = { rows: [] };
 const bulkEmptyRow = () => ({ name: '', category: '', packUnit: 'علبة', baseUnit: 'وحدة', upp: '1', pricePack: '', priceBase: '', openedDays: '', minPacks: '' });
 const BULK_COLS = [
   ['name', 'اسم المنتج', 'name'], ['category', 'التصنيف', 'cat'], ['packUnit', 'العبوة', 'unit'], ['baseUnit', 'الوحدة', 'unit'],
-  ['upp', 'عدد الوحدات في العبوة', 'n'], ['pricePack', 'سعر العبوة', 'n'], ['priceBase', 'سعر الوحدة', 'n'],
-  ['openedDays', 'بعد الفتح (يوم)', 'n'], ['minPacks', 'الحد الأدنى', 'n'],
+  ['upp', 'وحدات العبوة', 'n'], ['pricePack', 'سعر العبوة', 'n'], ['priceBase', 'سعر الوحدة', 'n'],
+  ['openedDays', 'بعد الفتح', 'n'], ['minPacks', 'حد أدنى', 'n'],
 ];
 const bulkRowHtml = i => {
   const r = bulk.rows[i];
