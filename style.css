@@ -91,3 +91,12 @@ table.bulk td.x .btn{padding:4px 8px;min-height:34px}
 .hits{display:flex;flex-direction:column;gap:6px;margin-top:-4px}
 .hits:empty{display:none}
 .hits button{display:flex;justify-content:space-between;gap:8px;align-items:center;text-align:right;background:var(--gl);color:var(--g2);border:1px solid var(--ln);border-radius:10px;padding:10px 12px;font-weight:700;font-size:15px}
+
+/* categories & usage notes */
+.chips{display:flex;gap:8px;overflow-x:auto;padding:2px 0 6px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{border:1px solid var(--ln);background:var(--card);color:var(--mu);border-radius:99px;padding:7px 12px;font-size:13px;font-weight:600;white-space:nowrap;flex:0 0 auto}
+.chip.on{background:var(--g);border-color:var(--g);color:#fff}
+.chip .cn{opacity:.65;font-size:12px;margin-inline-start:2px}
+.s.note{color:var(--g2);font-size:12.5px;line-height:1.35;margin-top:2px}
+textarea{width:100%;border:1px solid var(--ln);border-radius:10px;padding:10px;background:#fff;resize:vertical}
