@@ -52,10 +52,14 @@ const ICON = {
   stock: '<path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/>',
   more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
 };
+const isDesk = () => typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(min-width: 900px)').matches;
 function shell(title, body, { back, actions = '', tab } = {}) {
   const tabs = [['home', '#/home', 'الرئيسية'], ['debt', '#/debts', 'الديون'], ['sell', '#/sell', 'بيع'], ['stock', '#/stock', 'المخزون'], ['more', '#/more', 'المزيد']];
+  // Laptop layout: a side rail instead of the bottom bar. Hidden on phones; style.css switches them at 900px.
+  const side = [['home', '#/home', 'الرئيسية'], ['sell', '#/sell', 'بيع جديد'], ['stock', '#/stock', 'المخزون'], ['categories', '#/categories', 'الأصناف بالتصنيف'], ['debt', '#/debts', 'الديون'], ['more', '#/more', 'المزيد']];
   return `<header class="top">${back ? `<button class="back" data-a="back" aria-label="رجوع">→</button>` : ''}<h1>${esc(title)}</h1>${actions}</header>
-  <main>${body}</main>
+  <div class="wrap"><nav class="side" aria-label="أقسام">${side.map(([k, h, l]) => `<a href="${h}" class="${tab === k ? 'on' : ''}">${l}</a>`).join('')}</nav>
+  <main>${body}</main></div>
   <nav class="tabs"><div class="in">${tabs.map(([k, h, l]) => k === 'sell'
     ? `<a href="${h}" class="sell-tab"><span class="c"><svg viewBox="0 0 24 24">${ICON[k]}</svg></span><b>${l}</b></a>`
     : `<a href="${h}" class="${tab === k ? 'on' : ''}"><svg viewBox="0 0 24 24">${ICON[k]}</svg>${l}</a>`).join('')}</div></nav>`;
@@ -203,7 +207,7 @@ screens.stock = () => {
   return shell('المخزون', `
     <div class="seg"><button class="${stockLoc === 'clinic' ? 'on' : ''}" data-a="stock-loc" data-v="clinic">العيادة</button><button class="${stockLoc === 'bag' ? 'on' : ''}" data-a="stock-loc" data-v="bag">الشنطة</button></div>
     <div class="row"><input data-f="stockq" placeholder="ابحث عن منتج" value="${esc(stockQ)}"><a class="btn sm" href="#/product-edit/new" style="text-decoration:none;white-space:nowrap">+ منتج</a><a class="btn sm sec" href="#/products-bulk" style="text-decoration:none;white-space:nowrap">دفعة</a></div>
-    <div class="card"><div class="list">${ps.map(p => { const q2 = L.stockOf(S, p.id, stockLoc); const ord = p.status === 'ordered' && q2 === 0; const hld = p.status === 'hold'; return `<a class="item" href="#/product/${p.id}" style="text-decoration:none;color:inherit"><div class="grow"><div class="t">${esc(p.name)}${ord ? ' <span class="badge amb">عند المورد</span>' : ''}${hld ? ' <span class="badge red">راجع بياناته</span>' : ''}</div><div class="s">${stockBadges(p, stockLoc)}${p.openedDays ? `بعد الفتح ${p.openedDays} يوم` : ''}${p.category ? ' · ' + esc(p.category) : ''}</div>${p.note ? `<div class="s note">${esc(p.note)}</div>` : ''}</div><span class="num" style="color:${q2 ? 'inherit' : 'var(--mu)'}">${fmtQty(p, q2)}</span></a>`; }).join('') || '<div class="empty">مفيش منتجات. اضغط + منتج</div>'}</div></div>`, { tab: 'stock' });
+    ${isDesk() ? `<div class="card"><div class="scrollx"><table class="dtable"><thead><tr><th>المنتج</th><th>التصنيف</th><th>ملاحظة الاستخدام</th><th>الرصيد</th><th>سعر العبوة</th><th>الحالة</th></tr></thead><tbody>${ps.map(p => { const q2 = L.stockOf(S, p.id, stockLoc); const st = p.status === 'hold' ? '<span class="badge red">راجع بياناته</span>' : (p.status === 'ordered' && q2 === 0 ? '<span class="badge amb">عند المورد</span>' : (q2 ? '<span class="badge">متاح</span>' : '<span class="badge">صفر</span>')); return `<tr data-a="open-row" data-id="${p.id}"><td class="nm">${esc(p.name)}</td><td>${esc(p.category || '—')}</td><td class="nt">${esc(p.note || '—')}</td><td class="c">${fmtQty(p, q2)}</td><td class="c">${p.pricePack != null ? M(p.pricePack) : '—'}</td><td class="c">${st}</td></tr>`; }).join('') || '<tr><td colspan="6"><div class="empty">مفيش منتجات. اضغط + منتج</div></td></tr>'}</tbody></table></div></div>` : `<div class="card"><div class="list">${ps.map(p => { const q2 = L.stockOf(S, p.id, stockLoc); const ord = p.status === 'ordered' && q2 === 0; const hld = p.status === 'hold'; return `<a class="item" href="#/product/${p.id}" style="text-decoration:none;color:inherit"><div class="grow"><div class="t">${esc(p.name)}${ord ? ' <span class="badge amb">عند المورد</span>' : ''}${hld ? ' <span class="badge red">راجع بياناته</span>' : ''}</div><div class="s">${stockBadges(p, stockLoc)}${p.openedDays ? `بعد الفتح ${p.openedDays} يوم` : ''}${p.category ? ' · ' + esc(p.category) : ''}</div>${p.note ? `<div class="s note">${esc(p.note)}</div>` : ''}</div><span class="num" style="color:${q2 ? 'inherit' : 'var(--mu)'}">${fmtQty(p, q2)}</span></a>`; }).join('') || '<div class="empty">مفيش منتجات. اضغط + منتج</div>'}</div></div>`}`, { tab: 'stock' });
 };
 
 // Counter screen: pick a category, see what's in it with stock and the usage note, add straight to the invoice.
@@ -408,6 +412,22 @@ document.addEventListener('change', e => {
 });
 
 const A = {};
+// Laptop keyboard: / jumps to the search box, Enter on the sell search adds the first match,
+// Escape closes any sheet. Phone behaviour is unchanged.
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { if ($('#sheet-root').firstChild) { closeSheet(); e.preventDefault(); } return; }
+  const t = document.activeElement;
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName || '');
+  if (e.key === '/' && !typing) {
+    const box = document.querySelector('[data-f="pick"]') || document.querySelector('[data-f="stockq"]');
+    if (box) { e.preventDefault(); box.focus(); }
+    return;
+  }
+  if (e.key === 'Enter' && t?.dataset?.f === 'pick') {
+    const first = document.querySelector('main button[data-a="add"]');
+    if (first) { e.preventDefault(); first.click(); }
+  }
+});
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-a]'); if (!el) return;
   const fn = A[el.dataset.a]; if (fn) { e.preventDefault(); guard(() => fn(el)); }
@@ -494,6 +514,7 @@ A['save-product'] = async el => {
   if (dup) return sheet(`<h3>المنتج موجود بالفعل</h3><div class="warn">«${esc(dup.name)}» مسجّل عندك. مش هيتضاف تاني — عدّل الموجود بدل ما تعمل واحد جديد.</div><button class="btn" data-a="open-product" data-id="${dup.id}" style="margin-top:10px">افتح المنتج الموجود</button><button class="btn ghost" data-a="close" style="margin-top:8px">رجوع</button>`);
   const p = await tx(d => L.saveProduct(d, input)); toast('تم حفظ المنتج'); location.hash = '#/product/' + p.id;
 };
+A['open-row'] = el => { location.hash = '#/product/' + el.dataset.id; };
 A['sell-cat'] = el => { sellCat = el.dataset.v || ''; rerender(); };
 A['pick-cat'] = el => { catSel = el.dataset.v || ''; rerender(); };
 A['cat-add'] = el => { A.add(el); location.hash = '#/sell'; };
