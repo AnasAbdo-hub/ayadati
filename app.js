@@ -235,7 +235,7 @@ screens.product = id => {
 };
 screens['product-edit'] = id => {
   const p = id === 'new' ? { name: '', category: '', packUnit: 'علبة', baseUnit: 'وحدة', unitsPerPack: 1, pricePack: null, priceBase: null, openedDays: null, minPacks: 0 } : S.products[id];
-  const locked = id !== 'new' && Object.values(S.batches).some(b => b.productId === id);
+  const hasStock = id !== 'new' && Object.values(S.batches).some(b => b.productId === id);
   const v = x => x == null ? '' : M(x);
   return shell(id === 'new' ? 'منتج جديد' : 'تعديل المنتج', `<form class="form card" id="pf" onsubmit="return false">
     <label class="f">اسم المنتج<input name="name" value="${esc(p.name)}" required autocomplete="off"></label><div class="hits" id="namehits"></div>
@@ -243,10 +243,10 @@ screens['product-edit'] = id => {
     <datalist id="cats">${L.CATEGORIES.map(c => `<option value="${esc(c)}"></option>`).join('')}</datalist>
     <div class="chips" style="margin:-4px 0 10px">${L.CATEGORIES.map(c => `<button type="button" class="chip ${p.category === c ? 'on' : ''}" data-a="set-cat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>
     <label class="f">ملاحظة الاستخدام (بتظهر لك وانت بتختار الصنف)<textarea name="note" rows="2" placeholder="مثال: للالتهابات التنفسية — 1 مل لكل 10 كجم">${esc(p.note || '')}</textarea></label>
-    <label class="f">حالة الصنف<select name="status"><option value="" ${p.status !== 'ordered' ? 'selected' : ''}>في إيدي</option><option value="ordered" ${p.status === 'ordered' ? 'selected' : ''}>مدفوع عند المورد ولسه مستلمتوش</option><option value="hold" ${p.status === 'hold' ? 'selected' : ''}>بياناته مش مؤكدة (من غير رصيد)</option></select></label>
+    <label class="f">حالة الصنف<select name="status"><option value="" ${p.status !== 'ordered' ? 'selected' : ''}>في إيدي</option><option value="ordered" ${p.status === 'ordered' ? 'selected' : ''}>مدفوع عند المورد ولسه مستلمتوش</option><option value="hold" ${p.status === 'hold' ? 'selected' : ''}>عليه علامة مراجعة</option></select></label>
     <div class="grid2"><label class="f">اسم العبوة<input name="packUnit" value="${esc(p.packUnit)}"></label><label class="f">اسم الوحدة الصغرى<input name="baseUnit" value="${esc(p.baseUnit)}"></label></div>
-    <label class="f">عدد الوحدات في العبوة<input name="upp" inputmode="numeric" class="num-in" value="${p.unitsPerPack}" ${locked ? 'disabled' : ''}></label>
-    ${locked ? '<div class="hint">مقفول لأن للمنتج دفعات. لتغييره سجّل منتج جديد.</div>' : '<div class="hint">مثال: زجاجة 100 مل → 100. علبة 10 أقراص → 10. لو بتبيع العبوة بس اكتب 1.</div>'}
+    <label class="f">عدد الوحدات في العبوة<input name="upp" inputmode="numeric" class="num-in" value="${p.unitsPerPack}"></label>
+    <div class="hint">مثال: زجاجة 100 مل → 100. علبة 10 أقراص → 10. لو بتبيع العبوة بس اكتب 1.${hasStock ? ' الرصيد محفوظ بالوحدة الصغرى (مل/جرام/وحدة)، فلو غيّرت الرقم الرصيد نفسه ما بيتغيرش، بس عدد العبوات بيتحسب من جديد.' : ''}</div>
     <div class="grid2"><label class="f">سعر بيع العبوة<input name="pricePack" inputmode="decimal" class="num-in" value="${v(p.pricePack)}"></label><label class="f">سعر بيع الوحدة الصغرى<input name="priceBase" inputmode="decimal" class="num-in" value="${v(p.priceBase)}"></label></div>
     <label class="f">مدة الاستخدام بعد فتح العبوة بالأيام (اتركها فاضية لو المنتج مالوش مدة)<input name="openedDays" inputmode="numeric" class="num-in" value="${p.openedDays ?? ''}" placeholder="مثال: 28"></label>
     <label class="f">تنبيه لما رصيد العيادة يقل عن (عبوات)<input name="minPacks" inputmode="numeric" class="num-in" value="${p.minPacks || ''}" placeholder="0 = بدون تنبيه"></label>
@@ -508,7 +508,7 @@ A['save-product'] = async el => {
   const f = $('#pf'); const g = n => f.querySelector(`[name="${n}"]`); const opt = (n, fn) => { const v = g(n).value.trim(); return v === '' ? null : fn(v); };
   const id = el.dataset.id; const ex = id !== 'new' ? S.products[id] : null;
   const input = { id: ex?.id, name: g('name').value, category: g('category').value, note: g('note')?.value ?? '', status: g('status')?.value ?? '', packUnit: g('packUnit').value, baseUnit: g('baseUnit').value,
-    unitsPerPack: g('upp').disabled ? ex.unitsPerPack : toInt(g('upp').value), pricePack: opt('pricePack', toPi), priceBase: opt('priceBase', toPi), openedDays: opt('openedDays', toInt), minPacks: opt('minPacks', toInt) || 0 };
+    unitsPerPack: toInt(g('upp').value), pricePack: opt('pricePack', toPi), priceBase: opt('priceBase', toPi), openedDays: opt('openedDays', toInt), minPacks: opt('minPacks', toInt) || 0 };
   if (input.unitsPerPack === 1 && input.baseUnit === 'وحدة') input.baseUnit = input.packUnit;
   const dup = L.findProductByName(S.products, input.name, ex?.id);
   if (dup) return sheet(`<h3>المنتج موجود بالفعل</h3><div class="warn">«${esc(dup.name)}» مسجّل عندك. مش هيتضاف تاني — عدّل الموجود بدل ما تعمل واحد جديد.</div><button class="btn" data-a="open-product" data-id="${dup.id}" style="margin-top:10px">افتح المنتج الموجود</button><button class="btn ghost" data-a="close" style="margin-top:8px">رجوع</button>`);
@@ -594,16 +594,16 @@ A['pick-list'] = async () => {
   const isDup = r => !!L.findProductByName(S.products, String(r.name || '').trim());
   const fresh = list.filter(r => !isDup(r)); const dups = list.filter(isDup);
   const ordered = fresh.filter(r => r.status === 'ordered');
-  const held = fresh.filter(r => r.hold === true || r.status === 'hold');
-  const withQty = fresh.filter(r => r.status !== 'ordered' && !(r.hold === true || r.status === 'hold') && Number(r.qty) > 0);
+  const held = fresh.filter(r => r.hold === true || r.status === 'hold' || r.mark === true);
+  const withQty = fresh.filter(r => Number(r.qty) > 0);
   const noPrice = withQty.filter(r => r.price == null || String(r.price).trim() === '');
   const flagged = fresh.filter(r => String(r.flag || '').trim() !== '');
   pendingList = list;
   $('#listPrev').innerHTML = `<div class="card"><h2>المراجعة</h2>
-    <div class="ok">${fresh.length} صنف جديد هيتضاف · ${withQty.length - noPrice.length} منهم برصيد افتتاحي${ordered.length ? ` · ${ordered.length} مدفوع عند المورد` : ''}${held.length ? ` · ${held.length} بياناته مش مؤكدة (من غير رصيد)` : ''}</div>
+    <div class="ok">${fresh.length} صنف جديد هيتضاف · ${withQty.length - noPrice.length} منهم برصيد افتتاحي${ordered.length ? ` · ${ordered.length} عليهم علامة «عند المورد»` : ''}${held.length ? ` · ${held.length} عليهم علامة مراجعة` : ''}</div>
     ${dups.length ? `<div class="warn" style="margin-top:8px">${dups.length} اسم موجود عندك وهيتخطى: ${dups.slice(0, 6).map(r => esc(r.name)).join(' · ')}${dups.length > 6 ? ' …' : ''}</div>` : ''}
     ${noPrice.length ? `<div class="warn" style="margin-top:8px">${noPrice.length} صنف كميته مكتوبة ومفيش له سعر: هيتضاف من غير رصيد.</div>` : ''}
-    ${flagged.length ? `<div class="warn" style="margin-top:8px">${flagged.length} صنف عليه ملاحظة محتاج تأكيد بعد الاستيراد: ${flagged.slice(0, 8).map(r => esc(r.name)).join(' · ')}${flagged.length > 8 ? ' …' : ''}</div>` : ''}
+    ${flagged.length ? `<div class="warn" style="margin-top:8px">${flagged.length} صنف عليهم ملاحظة مراجعة (الرصيد بيتحط عادي): ${flagged.slice(0, 8).map(r => esc(r.name)).join(' · ')}${flagged.length > 8 ? ' …' : ''}</div>` : ''}
     <button class="btn" data-a="do-import" style="margin-top:10px">تأكيد الاستيراد</button>
     <div class="hint" style="margin-top:6px">لو في صف فيه مشكلة، مفيش حاجة بتتسجل خالص.</div></div>`;
 };
@@ -614,7 +614,7 @@ A['do-import'] = async () => {
   pendingList = null;
   const ordered = res.created.filter(p => p.status === 'ordered');
   const heldCreated = res.created.filter(p => p.status === 'hold');
-  sheet(`<h3>تم الاستيراد</h3><div class="ok">${res.created.length} صنف اتضاف${res.skipped.length ? ` · ${res.skipped.length} اتخطى لأنهم موجودين` : ''}${res.purchaseId ? ` · رصيد افتتاحي ${M(res.total)} ج` : ''}${ordered.length ? ` · ${ordered.length} مسجل عند المورد` : ''}${heldCreated.length ? ` · ${heldCreated.length} من غير رصيد لحد ما تراجع بياناته` : ''}</div>
+  sheet(`<h3>تم الاستيراد</h3><div class="ok">${res.created.length} صنف اتضاف${res.filled?.length ? ` · ${res.filled.length} صنف كان موجود من غير رصيد واتحط له رصيد` : ''}${res.skipped.length ? ` · ${res.skipped.length} اتخطى لأنهم موجودين وعليهم رصيد` : ''}${res.purchaseId ? ` · رصيد افتتاحي ${M(res.total)} ج` : ''}${ordered.length ? ` · ${ordered.length} مسجل عند المورد` : ''}${heldCreated.length ? ` · ${heldCreated.length} من غير رصيد لحد ما تراجع بياناته` : ''}</div>
     <div class="list" style="margin-top:8px">${res.created.slice(0, 8).map(p => `<div class="item" style="cursor:default"><div class="grow"><div class="t">${esc(p.name)}</div><div class="s">${esc(p.category || 'بدون تصنيف')}</div></div></div>`).join('')}${res.created.length > 8 ? `<div class="hint">و ${res.created.length - 8} كمان</div>` : ''}</div>
     <button class="btn" data-a="bulk-go" style="margin-top:10px">روح للمخزون</button>`);
   rerender();
