@@ -75,6 +75,68 @@ export function saveProduct(d, input) {
     minPacks: input.minPacks ?? 0, archived: !!input.archived, createdAt: existing?.createdAt || d.ctx.now() };
   validateProduct(p); d.put('products', p); return p;
 }
+// ---------- product names: duplicates, search, bulk add ----------
+// Two names are "the same product" when they match after this: no tashkeel/tatweel, unified alef/ya/ta-marbuta,
+// Arabic-Indic digits read as numbers, punctuation and extra spaces dropped, Latin lowercased.
+export function normName(s) {
+  return String(s ?? '')
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/[ىئ]/g, 'ي').replace(/ؤ/g, 'و')
+    .replace(/ة/g, 'ه')
+    .replace(/[٠-٩]/g, d => String(AR.indexOf(d)))
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim().toLowerCase();
+}
+// Existing product whose name is the same product as `name`, or null. Pass excludeId when editing.
+export function findProductByName(products, name, excludeId) {
+  const k = normName(name); if (!k) return null;
+  const list = Array.isArray(products) ? products : Object.values(products || {});
+  return list.find(p => p.id !== excludeId && normName(p.name) === k) || null;
+}
+// Type-ahead: exact first, then starts-with, then contains.
+export function searchProducts(products, q, limit = 6) {
+  const k = normName(q); if (!k) return [];
+  const list = (Array.isArray(products) ? products : Object.values(products || {})).filter(p => !p.archived);
+  const out = [];
+  for (const p of list) { const n = normName(p.name); if (!n) continue;
+    if (n === k) out.push([0, p]); else if (n.startsWith(k)) out.push([1, p]); else if (n.includes(k)) out.push([2, p]); }
+  return out.sort((a, b) => a[0] - b[0] || a[1].name.localeCompare(b[1].name, 'ar')).slice(0, limit).map(x => x[1]);
+}
+// Save many products from one grid, in one draft (so the caller's transaction saves all or nothing).
+// Empty rows are ignored. A row whose name already exists is skipped, not added again.
+// Any invalid row throws before anything is saved.
+export function saveProductsBulk(d, rows) {
+  const created = [], skipped = [], errors = [];
+  rows.forEach((r, i) => {
+    const rowNo = i + 1;
+    const name = String(r.name || '').trim();
+    // The unit columns always carry defaults, so they alone do not make a row "filled".
+    const touched = ['name', 'category', 'pricePack', 'priceBase', 'openedDays', 'minPacks']
+      .some(k => String(r[k] == null ? '' : r[k]).trim() !== '');
+    if (!touched) return;
+    if (!name) { errors.push({ row: rowNo, msg: 'اكتب اسم المنتج' }); return; }
+    const dup = findProductByName(d.list('products'), name);
+    if (dup) { skipped.push({ row: rowNo, name, existing: dup.name }); return; }
+    try {
+      const num = (v, fn) => { const s = String(v == null ? '' : v).trim(); return s === '' ? null : fn(s); };
+      let packUnit = String(r.packUnit || '').trim() || 'علبة';
+      let baseUnit = String(r.baseUnit || '').trim() || 'وحدة';
+      const unitsPerPack = num(r.upp, toInt) ?? 1;
+      if (unitsPerPack === 1 && baseUnit === 'وحدة') baseUnit = packUnit;
+      created.push(saveProduct(d, {
+        name, category: String(r.category || '').trim(), packUnit, baseUnit, unitsPerPack,
+        pricePack: num(r.pricePack, toPi), priceBase: num(r.priceBase, toPi),
+        openedDays: num(r.openedDays, toInt), minPacks: num(r.minPacks, toInt) || 0,
+      }));
+    } catch (e) {
+      errors.push({ row: rowNo, msg: e instanceof AppError ? e.message : 'قيمة غير صحيحة في الصف' });
+    }
+  });
+  if (errors.length) throw new AppError('BULK', `في ${errors.length} صف محتاج تصحيح`, { errors, skipped });
+  return { created, skipped };
+}
 export function unitPrice(p, unit) { // piasters per chosen unit
   if (unit === 'pack') return p.pricePack ?? (p.priceBase != null ? p.priceBase * p.unitsPerPack : 0);
   return p.priceBase ?? (p.pricePack != null ? mulDiv(p.pricePack, 1, p.unitsPerPack) : 0);

@@ -77,6 +77,39 @@ let cart = { location: 'clinic', customerId: '', lines: [], mode: 'cash', paid: 
 let pcart = { supplier: '', date: '', lines: [], paid: '' };
 let stockLoc = 'clinic', stockQ = '', pickQ = '', period = 'today', takeLoc = 'clinic';
 
+// ---------- bulk product entry ----------
+let bulk = { rows: [] };
+const bulkEmptyRow = () => ({ name: '', category: '', packUnit: 'علبة', baseUnit: 'وحدة', upp: '1', pricePack: '', priceBase: '', openedDays: '', minPacks: '' });
+const BULK_COLS = [
+  ['name', 'اسم المنتج', 'name'], ['category', 'التصنيف', 'cat'], ['packUnit', 'العبوة', 'unit'], ['baseUnit', 'الوحدة', 'unit'],
+  ['upp', 'عدد الوحدات في العبوة', 'n'], ['pricePack', 'سعر العبوة', 'n'], ['priceBase', 'سعر الوحدة', 'n'],
+  ['openedDays', 'بعد الفتح (يوم)', 'n'], ['minPacks', 'الحد الأدنى', 'n'],
+];
+const bulkRowHtml = i => {
+  const r = bulk.rows[i];
+  const cells = BULK_COLS.map(([f, , cls]) => `<td class="${cls}"><input data-bf="${f}" data-r="${i}" ${f === 'name' ? 'list="prodnames"' : ''} value="${esc(r[f] ?? '')}" ${cls === 'n' ? 'inputmode="numeric" class="num-in"' : ''}></td>`).join('');
+  return `<tr data-tr="${i}">${cells}<td class="st" data-st="${i}"></td><td class="x"><button class="btn sm ghost" data-a="bulk-clear" data-r="${i}" aria-label="مسح الصف">✕</button></td></tr>`;
+};
+function bulkStatus(i) {
+  const td = document.querySelector(`[data-st="${i}"]`); if (!td) return;
+  const name = String(bulk.rows[i].name || '').trim();
+  td.textContent = ''; td.className = 'st';
+  if (!name) return;
+  const dup = L.findProductByName(S.products, name);
+  if (dup) { td.textContent = 'موجود: ' + dup.name; td.classList.add('dup'); return; }
+  const near = L.searchProducts(S.products, name, 1)[0];
+  if (near) { td.textContent = 'قريب من: ' + near.name; td.classList.add('near'); }
+}
+function bulkGrow(n = 1) {
+  const tb = $('#bulkRows'); if (!tb) return;
+  for (let k = 0; k < n; k++) { bulk.rows.push(bulkEmptyRow()); tb.insertAdjacentHTML('beforeend', bulkRowHtml(bulk.rows.length - 1)); }
+}
+function renderNameHits(q) {
+  const box = $('#namehits'); if (!box) return;
+  const hits = L.searchProducts(S.products, q, 5);
+  box.innerHTML = hits.length ? `<div class="hint">موجود عندك بالفعل — دوس عليه تعدّله بدل ما تعمل جديد:</div>` + hits.map(x => `<button type="button" data-a="open-product" data-id="${x.id}">${esc(x.name)}<span class="hint"> ${esc(x.packUnit)}${x.unitsPerPack > 1 ? ' = ' + x.unitsPerPack + ' ' + esc(x.baseUnit) : ''}</span></button>`).join('') : '';
+}
+
 // ---------- screens ----------
 const screens = {};
 
@@ -89,7 +122,7 @@ screens.home = () => {
   const hasData = Object.keys(S.products).length;
   return shell('عيادتي', `
     ${DEMO ? '<div class="warn">وضع التجربة: البيانات دي تجريبية ومنفصلة تمامًا عن بيانات شغلك.</div>' : ''}
-    ${!hasData ? `<div class="card"><h2>ابدأ من هنا</h2><p class="hint">التطبيق فاضي. ابدأ بتسجيل منتجاتك ثم فاتورة شراء لتدخل أول مخزون.</p><div class="form"><a class="btn" href="#/product-edit/new" style="text-decoration:none;text-align:center">+ إضافة منتج</a><a class="btn sec" href="#/purchase" style="text-decoration:none;text-align:center">تسجيل فاتورة شراء</a></div></div>` : ''}
+    ${!hasData ? `<div class="card"><h2>ابدأ من هنا</h2><p class="hint">التطبيق فاضي. ابدأ بتسجيل منتجاتك ثم فاتورة شراء لتدخل أول مخزون.</p><div class="form"><a class="btn" href="#/products-bulk" style="text-decoration:none;text-align:center">+ إضافة كل منتجات الرف دفعة واحدة</a><a class="btn sec" href="#/product-edit/new" style="text-decoration:none;text-align:center">+ إضافة منتج واحد</a><a class="btn sec" href="#/purchase" style="text-decoration:none;text-align:center">تسجيل فاتورة شراء</a></div></div>` : ''}
     ${bdays === null || bdays >= 7 ? `<a href="#/backup" class="warn" style="text-decoration:none;display:block">${bdays === null ? 'لسه ما عملتش نسخة احتياطية. بياناتك على الموبايل بس.' : `آخر نسخة احتياطية من ${bdays} يوم.`} اضغط هنا لعمل نسخة.</a>` : ''}
     <div class="grid2">
       <div class="stat g"><div class="l">مبيعات اليوم (${s.count})</div><div class="v">${V(s.total)}</div></div>
@@ -166,7 +199,7 @@ screens.stock = () => {
   const ps = Object.values(S.products).filter(p => !p.archived && (!q || p.name.toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
   return shell('المخزون', `
     <div class="seg"><button class="${stockLoc === 'clinic' ? 'on' : ''}" data-a="stock-loc" data-v="clinic">العيادة</button><button class="${stockLoc === 'bag' ? 'on' : ''}" data-a="stock-loc" data-v="bag">الشنطة</button></div>
-    <div class="row"><input data-f="stockq" placeholder="ابحث عن منتج" value="${esc(stockQ)}"><a class="btn sm" href="#/product-edit/new" style="text-decoration:none;white-space:nowrap">+ منتج</a></div>
+    <div class="row"><input data-f="stockq" placeholder="ابحث عن منتج" value="${esc(stockQ)}"><a class="btn sm" href="#/product-edit/new" style="text-decoration:none;white-space:nowrap">+ منتج</a><a class="btn sm sec" href="#/products-bulk" style="text-decoration:none;white-space:nowrap">دفعة</a></div>
     <div class="card"><div class="list">${ps.map(p => { const q2 = L.stockOf(S, p.id, stockLoc); return `<a class="item" href="#/product/${p.id}" style="text-decoration:none;color:inherit"><div class="grow"><div class="t">${esc(p.name)}</div><div class="s">${stockBadges(p, stockLoc)}${p.openedDays ? `بعد الفتح ${p.openedDays} يوم` : ''}</div></div><span class="num" style="color:${q2 ? 'inherit' : 'var(--mu)'}">${fmtQty(p, q2)}</span></a>`; }).join('') || '<div class="empty">مفيش منتجات. اضغط + منتج</div>'}</div></div>`, { tab: 'stock' });
 };
 screens.product = id => {
@@ -186,7 +219,7 @@ screens['product-edit'] = id => {
   const locked = id !== 'new' && Object.values(S.batches).some(b => b.productId === id);
   const v = x => x == null ? '' : M(x);
   return shell(id === 'new' ? 'منتج جديد' : 'تعديل المنتج', `<form class="form card" id="pf" onsubmit="return false">
-    <label class="f">اسم المنتج<input name="name" value="${esc(p.name)}" required></label>
+    <label class="f">اسم المنتج<input name="name" value="${esc(p.name)}" required autocomplete="off"></label><div class="hits" id="namehits"></div>
     <label class="f">التصنيف (اختياري)<input name="category" value="${esc(p.category)}" placeholder="مضاد حيوي، لقاح، فيتامين…"></label>
     <div class="grid2"><label class="f">اسم العبوة<input name="packUnit" value="${esc(p.packUnit)}"></label><label class="f">اسم الوحدة الصغرى<input name="baseUnit" value="${esc(p.baseUnit)}"></label></div>
     <label class="f">عدد الوحدات في العبوة<input name="upp" inputmode="numeric" class="num-in" value="${p.unitsPerPack}" ${locked ? 'disabled' : ''}></label>
@@ -197,7 +230,19 @@ screens['product-edit'] = id => {
     <button class="btn" data-a="save-product" data-id="${id}">حفظ</button>${id !== 'new' ? `<button class="btn ghost" data-a="archive-product" data-id="${id}">${p.archived ? 'استرجاع المنتج' : 'إخفاء المنتج (يفضل في السجل)'}</button>` : ''}</form>`, { back: true, tab: 'stock' });
 };
 
+screens['products-bulk'] = () => {
+  if (!bulk.rows.length) bulk.rows = Array.from({ length: 8 }, bulkEmptyRow);
+  const names = Object.values(S.products).filter(p => !p.archived).map(p => p.name);
+  return shell('إضافة منتجات دفعة', `
+    <div class="warn"><b>صفوف × أعمدة.</b> اكتب كل منتج في صف. الصفوف الفاضية بتتخطى. لو الاسم موجود عندك، التطبيق بيقوله لك في عمود «الحالة» والصف بيتخطى مش بيتضاف تاني.</div>
+    <datalist id="prodnames">${names.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
+    <div class="card"><div class="scrollx"><table class="bulk"><thead><tr>${BULK_COLS.map(([, label]) => `<th>${label}</th>`).join('')}<th>الحالة</th><th></th></tr></thead><tbody id="bulkRows">${bulk.rows.map((_, i) => bulkRowHtml(i)).join('')}</tbody></table></div>
+      <div class="row" style="margin-top:10px;gap:8px"><button class="btn sm sec" data-a="bulk-add" data-n="5">＋ 5 صفوف</button><span class="hint">عندك ${names.length} منتج مسجّل بالفعل</span></div>
+    </div>
+    <div class="sumbar"><button class="btn" data-a="bulk-save">حفظ الكل</button><div class="hint" style="margin-top:6px">لو في صف فيه خطأ، مفيش حاجة بتتحفظ خالص لحد ما تصححه.</div></div>`, { back: true, tab: 'stock' });
+};
 screens.more = () => shell('المزيد', `<div class="menu">
+  <a href="#/products-bulk">إضافة منتجات دفعة<small>صفوف وأعمدة</small></a>
   <a href="#/purchase">شراء من مورد<small>فاتورة وإدخال دفعات</small></a>
   <a href="#/bag">عهدة الشنطة<small>صرف وتسوية ميداني</small></a>
   <a href="#/stocktake">جرد المخزون<small>مطابقة الفعلي بالنظام</small></a>
@@ -214,7 +259,7 @@ screens.purchase = () => {
     <div class="grid2"><label class="f">تاريخ الصلاحية<input type="date" data-pf="expiry" data-i="${i}" value="${esc(l.expiry)}"></label><label class="f">رقم التشغيلة<input data-pf="batchNo" data-i="${i}" value="${esc(l.batchNo)}"></label></div></div>`; }).join('');
   return shell('فاتورة شراء', `<div class="card form"><label class="f">المورد<input data-pff="supplier" value="${esc(pcart.supplier)}" placeholder="اسم المورد (اختياري)"></label>
     <label class="f">تاريخ الفاتورة<input type="date" data-pff="date" value="${esc(pcart.date || today())}"></label></div>
-    <div class="card"><h2>الأصناف</h2>${lines || '<div class="empty">ضيف صنف</div>'}<label class="f" style="margin-top:8px">إضافة منتج<select data-f="padd"><option value="">اختر منتج…</option>${productOptions()}</select></label><a href="#/product-edit/new" class="hint">منتج جديد مش في القايمة؟</a></div>
+    <div class="card"><h2>الأصناف</h2>${lines || '<div class="empty">ضيف صنف</div>'}<label class="f" style="margin-top:8px">إضافة منتج<select data-f="padd"><option value="">اختر منتج…</option>${productOptions()}</select></label><a href="#/product-edit/new" class="hint">منتج جديد مش في القايمة؟</a> · <a href="#/products-bulk" class="hint">إضافة دفعة منتجات</a></div>
     ${pcart.lines.length ? `<div class="sumbar"><div class="row sp"><span>إجمالي الفاتورة</span><b class="num" id="ptot"></b></div><label class="f" style="margin-top:8px">المدفوع للمورد الآن<input class="num-in" inputmode="decimal" data-pff="paid" value="${esc(pcart.paid)}" placeholder="اتركه فاضي = لم يُدفع شيء"></label><div class="row sp hint"><span>المتبقي للمورد</span><span class="num" id="pdue"></span></div><button class="btn" data-a="save-purchase" style="margin-top:8px">حفظ وإدخال للمخزون</button></div>` : ''}`, { back: true, tab: 'more' });
 };
 function purchaseTotals() {
@@ -305,6 +350,7 @@ function route() {
   const h = location.hash.replace(/^#\/?/, '') || 'home'; const [name, arg] = h.split('/');
   const fn = screens[name] || screens.home;
   $('#app').innerHTML = fn(arg);
+  $('#app').classList.toggle('wide', name === 'products-bulk');
   window.scrollTo(0, 0);
   if (name === 'sell') cartTotals();
   if (name === 'purchase') purchaseTotals();
@@ -324,6 +370,8 @@ document.addEventListener('input', e => {
   else if (t.dataset.f === 'pick') { pickQ = t.value; keepFocus(t, () => screens.sell && route()); }
   else if (t.dataset.f === 'stockq') { stockQ = t.value; keepFocus(t, route); }
   else if (t.dataset.f === 'debtq') { screens._debtQ = t.value; keepFocus(t, route); }
+  else if (t.dataset.bf) { const i = +t.dataset.r; if (!bulk.rows[i]) return; bulk.rows[i][t.dataset.bf] = t.value; if (t.dataset.bf === 'name') { bulkStatus(i); if (i === bulk.rows.length - 1 && t.value.trim()) bulkGrow(1); } }
+  else if (t.name === 'name' && t.closest('#pf')) renderNameHits(t.value);
 });
 function keepFocus(el, fn) { const sel = el.selectionStart, f = el.dataset.f; fn(); const n = document.querySelector(`[data-f="${f}"]`); if (n) { n.focus(); try { n.setSelectionRange(sel, sel); } catch { } } }
 document.addEventListener('change', e => {
@@ -415,8 +463,31 @@ A['save-product'] = async el => {
   const input = { id: ex?.id, name: g('name').value, category: g('category').value, packUnit: g('packUnit').value, baseUnit: g('baseUnit').value,
     unitsPerPack: g('upp').disabled ? ex.unitsPerPack : toInt(g('upp').value), pricePack: opt('pricePack', toPi), priceBase: opt('priceBase', toPi), openedDays: opt('openedDays', toInt), minPacks: opt('minPacks', toInt) || 0 };
   if (input.unitsPerPack === 1 && input.baseUnit === 'وحدة') input.baseUnit = input.packUnit;
+  const dup = L.findProductByName(S.products, input.name, ex?.id);
+  if (dup) return sheet(`<h3>المنتج موجود بالفعل</h3><div class="warn">«${esc(dup.name)}» مسجّل عندك. مش هيتضاف تاني — عدّل الموجود بدل ما تعمل واحد جديد.</div><button class="btn" data-a="open-product" data-id="${dup.id}" style="margin-top:10px">افتح المنتج الموجود</button><button class="btn ghost" data-a="close" style="margin-top:8px">رجوع</button>`);
   const p = await tx(d => L.saveProduct(d, input)); toast('تم حفظ المنتج'); location.hash = '#/product/' + p.id;
 };
+A['bulk-add'] = el => { bulkGrow(+el.dataset.n || 5); };
+A['bulk-clear'] = el => { const i = +el.dataset.r; bulk.rows[i] = bulkEmptyRow(); document.querySelectorAll(`[data-r="${i}"][data-bf]`).forEach(inp => { inp.value = inp.dataset.bf === 'upp' ? '1' : inp.dataset.bf === 'packUnit' ? 'علبة' : inp.dataset.bf === 'baseUnit' ? 'وحدة' : ''; }); bulkStatus(i); };
+A['bulk-go'] = () => { closeSheet(); location.hash = '#/stock'; };
+A['bulk-save'] = async () => {
+  const rows = bulk.rows.map(r => ({ ...r }));
+  try {
+    const res = await tx(d => L.saveProductsBulk(d, rows));
+    bulk.rows = []; route();
+    const list = res.created.map(x => `<div class="item" style="cursor:default"><div class="grow"><div class="t">${esc(x.name)}</div><div class="s">${esc(x.packUnit)}${x.unitsPerPack > 1 ? ' = ' + x.unitsPerPack + ' ' + esc(x.baseUnit) : ''}</div></div></div>`).join('');
+    const sk = res.skipped.length ? `<div class="warn" style="margin-top:8px">اتخطى ${res.skipped.length} صف لأن الاسم موجود بالفعل: ${res.skipped.map(x => esc(x.existing)).join(' · ')}</div>` : '';
+    sheet(`<h3>تمت الإضافة</h3><div class="ok">اتضاف ${res.created.length} منتج${res.skipped.length ? ' · اتخطى ' + res.skipped.length : ''}</div>${sk}<div class="list" style="margin-top:8px">${list || '<div class="empty">مفيش صفوف جديدة</div>'}</div><button class="btn" data-a="bulk-go" style="margin-top:10px">روح للمخزون</button><button class="btn ghost" data-a="close" style="margin-top:8px">إضافة دفعة تانية</button>`);
+  } catch (e) {
+    if (e.code !== 'BULK') throw e;
+    const { errors, skipped } = e.extra || { errors: [], skipped: [] };
+    sheet(`<h3>محتاج تصحيح</h3><div class="err">مفيش حاجة اتسجلت. صحّح الصفوف دي وبعدين احفظ تاني.</div>
+      <div class="list">${errors.map(x => `<div class="item" style="cursor:default"><div class="grow"><div class="t">صف ${x.row}</div><div class="s">${esc(x.msg)}</div></div></div>`).join('')}</div>
+      ${skipped.length ? `<div class="warn" style="margin-top:8px">${skipped.length} صف موجود بالفعل وهيتخطى: ${skipped.map(x => 'صف ' + x.row + ' (' + esc(x.existing) + ')').join(' · ')}</div>` : ''}
+      <button class="btn ghost" data-a="close" style="margin-top:10px">رجوع للشبكة</button>`);
+  }
+};
+A['open-product'] = el => { closeSheet(); location.hash = '#/product-edit/' + el.dataset.id; };
 A['archive-product'] = async el => { const p = S.products[el.dataset.id]; await tx(d => L.saveProduct(d, { ...p, archived: !p.archived })); toast('تم'); location.hash = '#/stock'; };
 A['buy-this'] = el => { pcart.lines.push({ productId: el.dataset.id, packs: '1', cost: '', expiry: '', batchNo: '' }); location.hash = '#/purchase'; };
 A['p-rm'] = el => { pcart.lines.splice(+el.dataset.i, 1); rerender(); };
