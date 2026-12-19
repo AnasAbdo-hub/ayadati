@@ -56,6 +56,28 @@ export function makeCtx(state, { now = () => new Date().toISOString(), id } = {}
 }
 export function run(ctx, fn) { const d = draft(ctx); const result = fn(d); const ops = d.ops(); applyOps(ctx.state, ops); return { ops, result }; }
 
+// ---------- categories ----------
+// The list the counter picks from. Free text is still allowed ("أخرى"), so nothing an older record holds breaks.
+export const CATEGORIES = ['مضاد حيوي', 'طفيليات داخلية', 'طفيليات دم', 'طفيليات خارجية ومبيدات', 'مضاد كوكسيديا', 'فيتامينات ومعادن', 'الجهاز الهضمي', 'مسكنات وكورتيزون', 'حساسية', 'جلد ومراهم', 'هرمونات وتناسل', 'مستلزمات وأخرى', 'محتاج تصنيف'];
+export const OTHER_CATEGORY = 'أخرى';
+// Products in one category, alphabetically. Empty category = "بدون تصنيف".
+export function productsInCategory(products, category) {
+  const list = Array.isArray(products) ? products : Object.values(products || {});
+  const want = String(category || '').trim();
+  return list.filter(p => !p.archived && String(p.category || '').trim() === want).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+}
+// Categories that actually hold products, with their counts, for the counter screen.
+export function categoryCounts(products) {
+  const list = Array.isArray(products) ? products : Object.values(products || {});
+  const m = new Map();
+  for (const p of list) { if (p.archived) continue; const c = String(p.category || '').trim() || 'بدون تصنيف'; m.set(c, (m.get(c) || 0) + 1); }
+  const known = CATEGORIES.filter(c => m.has(c));
+  const rest = [...m.keys()].filter(c => !CATEGORIES.includes(c) && c !== 'بدون تصنيف').sort((a, b) => a.localeCompare(b, 'ar'));
+  const out = [...known, ...rest];
+  if (m.has('بدون تصنيف')) out.push('بدون تصنيف');
+  return out.map(c => ({ category: c, count: m.get(c) }));
+}
+
 // ---------- products ----------
 export function validateProduct(p) {
   if (!p.name || !p.name.trim()) throw new AppError('NAME', 'اسم المنتج مطلوب');
@@ -70,7 +92,9 @@ export function saveProduct(d, input) {
     const hasBatches = d.list('batches').some(b => b.productId === existing.id);
     if (hasBatches) throw new AppError('UPP_LOCKED', 'مينفعش تغيّر عدد الوحدات في العبوة بعد ما يبقى للمنتج مخزون أو دفعات');
   }
-  const p = { id: input.id || d.id('p'), name: input.name.trim(), category: input.category || '', packUnit: input.packUnit.trim(), baseUnit: input.baseUnit.trim(),
+  const p = { id: input.id || d.id('p'), name: input.name.trim(), category: (input.category || '').trim(), note: String(input.note ?? existing?.note ?? '').trim(),
+    status: (input.status ?? existing?.status ?? '') === 'ordered' ? 'ordered' : '',
+    packUnit: input.packUnit.trim(), baseUnit: input.baseUnit.trim(),
     unitsPerPack: input.unitsPerPack, pricePack: input.pricePack ?? null, priceBase: input.priceBase ?? null, openedDays: input.openedDays ?? null,
     minPacks: input.minPacks ?? 0, archived: !!input.archived, createdAt: existing?.createdAt || d.ctx.now() };
   validateProduct(p); d.put('products', p); return p;
@@ -126,7 +150,8 @@ export function saveProductsBulk(d, rows) {
       const unitsPerPack = num(r.upp, toInt) ?? 1;
       if (unitsPerPack === 1 && baseUnit === 'وحدة') baseUnit = packUnit;
       created.push(saveProduct(d, {
-        name, category: String(r.category || '').trim(), packUnit, baseUnit, unitsPerPack,
+        name, category: String(r.category || '').trim(), note: String(r.note || '').trim(), status: r.status === 'ordered' ? 'ordered' : '',
+        packUnit, baseUnit, unitsPerPack,
         pricePack: num(r.pricePack, toPi), priceBase: num(r.priceBase, toPi),
         openedDays: num(r.openedDays, toInt), minPacks: num(r.minPacks, toInt) || 0,
       }));
@@ -137,6 +162,54 @@ export function saveProductsBulk(d, rows) {
   if (errors.length) throw new AppError('BULK', `في ${errors.length} صف محتاج تصحيح`, { errors, skipped });
   return { created, skipped };
 }
+// ---------- import a shelf list: products + one opening-stock purchase ----------
+// Runs in the caller's draft, so the whole list lands or nothing does. A name that already exists is
+// skipped and reported, never overwritten. Rows with status 'ordered' (paid, still with the supplier)
+// become products with no stock, so they are visible instead of missing.
+// list rows: { name, category, note, flag, status, pack, base, upp, qty, price (EGP per pack), latin }
+export function importProductList(d, list, { supplier = 'رصيد افتتاحي', date = null, note = 'رصيد افتتاحي — قائمة الرف' } = {}) {
+  if (!Array.isArray(list) || !list.length) throw new AppError('LIST', 'القائمة فاضية');
+  const skipped = [], errors = [], rows = [];
+  list.forEach((r, i) => {
+    const rowNo = i + 1;
+    const name = String(r?.name ?? '').trim();
+    if (!name) { errors.push({ row: rowNo, msg: 'صف من غير اسم منتج' }); return; }
+    const dup = findProductByName(d.list('products'), name);
+    if (dup) { skipped.push({ row: rowNo, name, existing: dup.name }); return; }
+    try {
+      const raw = v => String(v ?? '').trim();
+      const upp = raw(r.upp) === '' ? 1 : toInt(raw(r.upp));
+      const qty = raw(r.qty) === '' ? 0 : toInt(raw(r.qty));
+      const price = raw(r.price) === '' ? null : toPi(raw(r.price));
+      if (upp < 1) throw new AppError('UPP', 'عدد الوحدات في العبوة لازم 1 فأكثر');
+      if (qty < 0) throw new AppError('QTY', 'الكمية بالسالب');
+      rows.push({
+        rowNo, name,
+        category: raw(r.category), latin: raw(r.latin),
+        note: [raw(r.note), raw(r.flag)].filter(Boolean).join(' — '),
+        status: r.status === 'ordered' ? 'ordered' : '',
+        packUnit: raw(r.pack) || 'علبة', baseUnit: raw(r.base) || 'وحدة',
+        upp, qty, price,
+      });
+    } catch (e) {
+      errors.push({ row: rowNo, msg: e instanceof AppError ? e.message : 'قيمة غير صحيحة' });
+    }
+  });
+  if (errors.length) throw new AppError('LIST', `في ${errors.length} صف محتاج تصحيح`, { errors, skipped });
+  const created = [], lines = [];
+  for (const r of rows) {
+    const p = saveProduct(d, { name: r.name, category: r.category, note: r.note, status: r.status, packUnit: r.packUnit, baseUnit: r.baseUnit, unitsPerPack: r.upp, pricePack: r.price });
+    created.push(p);
+    if (r.status !== 'ordered' && r.qty > 0 && r.price != null) lines.push({ productId: p.id, packs: r.qty, costPack: r.price });
+  }
+  let purchaseId = null, total = 0;
+  if (lines.length) {
+    total = lines.reduce((a, l) => a + l.costPack * l.packs, 0); // same arithmetic receivePurchase uses: costPack per pack x packs
+    purchaseId = receivePurchase(d, { supplier, date, lines, paid: total, note });
+  }
+  return { created, skipped, purchaseId, total, orderedCount: created.filter(p => p.status === 'ordered').length };
+}
+
 export function unitPrice(p, unit) { // piasters per chosen unit
   if (unit === 'pack') return p.pricePack ?? (p.priceBase != null ? p.priceBase * p.unitsPerPack : 0);
   return p.priceBase ?? (p.pricePack != null ? mulDiv(p.pricePack, 1, p.unitsPerPack) : 0);
