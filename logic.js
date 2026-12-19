@@ -88,10 +88,8 @@ export function validateProduct(p) {
 }
 export function saveProduct(d, input) {
   const existing = input.id ? d.get('products', input.id) : null;
-  if (existing && existing.unitsPerPack !== input.unitsPerPack) {
-    const hasBatches = d.list('batches').some(b => b.productId === existing.id);
-    if (hasBatches) throw new AppError('UPP_LOCKED', 'مينفعش تغيّر عدد الوحدات في العبوة بعد ما يبقى للمنتج مخزون أو دفعات');
-  }
+  // Pack size may be corrected even after the product has stock. Stock is stored in base units,
+  // so the physical quantity stays exactly what it was and only the pack count is re-read.
   const p = { id: input.id || d.id('p'), name: input.name.trim(), category: (input.category || '').trim(), note: String(input.note ?? existing?.note ?? '').trim(),
     status: ['ordered', 'hold'].includes(input.status ?? existing?.status ?? '') ? (input.status ?? existing?.status) : '',
     packUnit: input.packUnit.trim(), baseUnit: input.baseUnit.trim(),
@@ -167,15 +165,25 @@ export function saveProductsBulk(d, rows) {
 // skipped and reported, never overwritten. Rows with status 'ordered' (paid, still with the supplier)
 // become products with no stock, so they are visible instead of missing.
 // list rows: { name, category, note, flag, status, pack, base, upp, qty, price (EGP per pack), latin }
+const rawQty = r => { const v = String(r?.qty ?? '').trim(); return v === '' ? 0 : toInt(v); };
+const rawPrice = r => { const v = String(r?.price ?? '').trim(); return v === '' ? null : toPi(v); };
 export function importProductList(d, list, { supplier = 'رصيد افتتاحي', date = null, note = 'رصيد افتتاحي — قائمة الرف' } = {}) {
   if (!Array.isArray(list) || !list.length) throw new AppError('LIST', 'القائمة فاضية');
-  const skipped = [], errors = [], rows = [];
+  const skipped = [], errors = [], rows = [], filled = [];
   list.forEach((r, i) => {
     const rowNo = i + 1;
     const name = String(r?.name ?? '').trim();
     if (!name) { errors.push({ row: rowNo, msg: 'صف من غير اسم منتج' }); return; }
     const dup = findProductByName(d.list('products'), name);
-    if (dup) { skipped.push({ row: rowNo, name, existing: dup.name }); return; }
+    if (dup) {
+      // An existing product that has never had a batch (an earlier import that wrote no stock) gets its
+      // opening stock now. A product with any batch history is never touched, so this cannot double-count.
+      const hasHistory = d.list('batches').some(b => b.productId === dup.id);
+      const q0 = rawQty(r), p0 = rawPrice(r);
+      if (!hasHistory && q0 > 0 && p0 != null) filled.push({ row: rowNo, name, existing: dup.name, productId: dup.id, qty: q0, price: p0 });
+      else skipped.push({ row: rowNo, name, existing: dup.name });
+      return;
+    }
     try {
       const raw = v => String(v ?? '').trim();
       const upp = raw(r.upp) === '' ? 1 : toInt(raw(r.upp));
@@ -201,14 +209,16 @@ export function importProductList(d, list, { supplier = 'رصيد افتتاحي
   for (const r of rows) {
     const p = saveProduct(d, { name: r.name, category: r.category, note: r.note, status: r.status, packUnit: r.packUnit, baseUnit: r.baseUnit, unitsPerPack: r.upp, pricePack: r.price });
     created.push(p);
-    if (p.status === '' && r.qty > 0 && r.price != null) lines.push({ productId: p.id, packs: r.qty, costPack: r.price });
+    // every row gets its stock at his cost; a review or ordered badge never keeps it out of stock or the total
+    if (r.qty > 0 && r.price != null) lines.push({ productId: p.id, packs: r.qty, costPack: r.price });
   }
+  for (const f of filled) lines.push({ productId: f.productId, packs: f.qty, costPack: f.price });
   let purchaseId = null, total = 0;
   if (lines.length) {
     total = lines.reduce((a, l) => a + l.costPack * l.packs, 0); // same arithmetic receivePurchase uses: costPack per pack x packs
     purchaseId = receivePurchase(d, { supplier, date, lines, paid: total, note });
   }
-  return { created, skipped, purchaseId, total, orderedCount: created.filter(p => p.status === 'ordered').length, heldCount: created.filter(p => p.status === 'hold').length };
+  return { created, skipped, filled, purchaseId, total, orderedCount: created.filter(p => p.status === 'ordered').length, heldCount: created.filter(p => p.status === 'hold').length };
 }
 
 export function unitPrice(p, unit) { // piasters per chosen unit
