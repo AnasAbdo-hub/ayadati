@@ -100,3 +100,52 @@ table.bulk td.x .btn{padding:4px 8px;min-height:34px}
 .chip .cn{opacity:.65;font-size:12px;margin-inline-start:2px}
 .s.note{color:var(--g2);font-size:12.5px;line-height:1.35;margin-top:2px}
 textarea{width:100%;border:1px solid var(--ln);border-radius:10px;padding:10px;background:#fff;resize:vertical}
+
+/* laptop layout: side rail instead of the bottom tab bar, wider reading column, real tables */
+.wrap{display:flex;flex-direction:column;flex:1;min-width:0}
+.side{display:none}
+.dtable{width:100%;border-collapse:collapse;font-size:14.5px}
+.dtable th{text-align:right;font-size:13px;color:var(--mu);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--ln);white-space:nowrap}
+.dtable td{padding:9px 10px;border-bottom:1px solid var(--ln);vertical-align:top}
+.dtable tbody tr{cursor:pointer}
+.dtable tbody tr:hover{background:var(--gl)}
+.dtable td.nm{font-weight:700;min-width:180px}
+.dtable td.nt{color:var(--g2);font-size:13px;max-width:340px}
+.dtable td.c{text-align:center;white-space:nowrap}
+@media (min-width:900px){
+  #app{max-width:1180px;padding-bottom:24px}
+  .wrap{display:grid;grid-template-columns:210px minmax(0,1fr);gap:22px;padding:18px 22px;align-items:start}
+  .side{display:flex;flex-direction:column;gap:6px;position:sticky;top:78px}
+  .side a{padding:11px 14px;border-radius:10px;text-decoration:none;color:var(--tx);font-weight:600;font-size:15px;background:var(--card);border:1px solid var(--ln)}
+  .side a.on{background:var(--g);color:#fff;border-color:var(--g)}
+  main{padding:0;max-width:none;gap:14px}
+  .tabs{display:none}
+  .card h2{font-size:16px}
+  .list .item{padding:14px 16px}
+  .btn{width:auto;min-width:180px}
+  .btn.sm{min-width:0}
+  .sumbar{position:static}
+  .chips{flex-wrap:wrap;overflow:visible}
+  .grid2{grid-template-columns:1fr 1fr}
+}
+@media (min-width:900px){
+  .scrollx{overflow-x:visible}
+  table.bulk{min-width:0}
+  table.bulk td.name{width:auto;min-width:165px}
+  table.bulk td.cat{width:92px}
+  table.bulk td.unit{width:78px}
+  table.bulk td.n{width:66px}
+  table.bulk td.st{width:132px}
+  table.bulk th.c{width:66px}
+  table.bulk input{padding:7px 8px;font-size:13.5px}
+  #app.wide{max-width:1320px}
+}
+@media (min-width:900px){
+  nav.tabs, #app .tabs{display:none !important}
+  #app{padding-bottom:24px !important}
+}
+/* narrow laptop windows: drop the usage-note column from the stock table so nothing scrolls sideways */
+@media (min-width:900px) and (max-width:1120px){
+  .dtable th:nth-child(3), .dtable td:nth-child(3){display:none}
+  .dtable td.nm{min-width:140px}
+}
