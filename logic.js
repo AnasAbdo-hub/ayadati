@@ -167,42 +167,73 @@ export function saveProductsBulk(d, rows) {
 // list rows: { name, category, note, flag, status, pack, base, upp, qty, price (EGP per pack), latin }
 const rawQty = r => { const v = String(r?.qty ?? '').trim(); return v === '' ? 0 : toInt(v); };
 const rawPrice = r => { const v = String(r?.price ?? '').trim(); return v === '' ? null : toPi(v); };
+
+// One file row, validated and normalised. Throws AppError with a readable message.
+function parseImportRow(r, rowNo) {
+  const raw = v => String(v ?? '').trim();
+  const name = raw(r?.name);
+  if (!name) throw new AppError('NAME', 'صف من غير اسم منتج');
+  const upp = raw(r.upp) === '' ? 1 : toInt(raw(r.upp));
+  const qty = raw(r.qty) === '' ? 0 : toInt(raw(r.qty));
+  const price = raw(r.price) === '' ? null : toPi(raw(r.price));
+  if (upp < 1) throw new AppError('UPP', 'عدد الوحدات في العبوة لازم 1 فأكثر');
+  if (qty < 0) throw new AppError('QTY', 'الكمية بالسالب');
+  return {
+    rowNo, name,
+    category: raw(r.category), latin: raw(r.latin),
+    note: [raw(r.note), raw(r.flag)].filter(Boolean).join(' — '),
+    status: r.hold === true || r.status === 'hold' || r.mark === true ? 'hold' : (r.status === 'ordered' ? 'ordered' : ''),
+    packUnit: raw(r.pack) || 'علبة', baseUnit: raw(r.base) || 'وحدة',
+    upp, qty, price,
+  };
+}
+// What importing this row would change on a product that already exists, in plain Arabic.
+function importRowChanges(cur, row) {
+  const ch = [];
+  if (row.upp !== cur.unitsPerPack) ch.push({ field: 'upp', text: `المقاس من ${cur.unitsPerPack} إلى ${row.upp}` });
+  if (row.price != null && row.price !== cur.pricePack) ch.push({ field: 'price', text: `السعر من ${fmtMoney(cur.pricePack ?? 0)} إلى ${fmtMoney(row.price)}` });
+  if (row.packUnit !== cur.packUnit) ch.push({ field: 'pack', text: `العبوة من ${cur.packUnit} إلى ${row.packUnit}` });
+  if (row.baseUnit !== cur.baseUnit) ch.push({ field: 'base', text: `الوحدة من ${cur.baseUnit} إلى ${row.baseUnit}` });
+  if (row.name !== cur.name) ch.push({ field: 'name', text: `الاسم من «${cur.name}» إلى «${row.name}»` });
+  if ((row.category || '') !== (cur.category || '')) ch.push({ field: 'category', text: `التصنيف من «${cur.category || 'بدون'}» إلى «${row.category || 'بدون'}»` });
+  return ch;
+}
+// Read-only preview for the import screen: existing products with no batch history that the file
+// would fill and correct, with exactly what will change.
+export function importFillPreview(products, batches, list) {
+  const plist = Array.isArray(products) ? products : Object.values(products || {});
+  const blist = Array.isArray(batches) ? batches : Object.values(batches || {});
+  const out = [];
+  for (const r of (Array.isArray(list) ? list : [])) {
+    let row; try { row = parseImportRow(r, 0); } catch { continue; }
+    const dup = findProductByName(plist, row.name); if (!dup) continue;
+    if (blist.some(b => b.productId === dup.id)) continue;   // has history: never rewritten
+    if (!(row.qty > 0 && row.price != null)) continue;
+    out.push({ name: dup.name, changes: importRowChanges(dup, row), qty: row.qty, price: row.price });
+  }
+  return out;
+}
+
 export function importProductList(d, list, { supplier = 'رصيد افتتاحي', date = null, note = 'رصيد افتتاحي — قائمة الرف' } = {}) {
   if (!Array.isArray(list) || !list.length) throw new AppError('LIST', 'القائمة فاضية');
   const skipped = [], errors = [], rows = [], filled = [];
   list.forEach((r, i) => {
     const rowNo = i + 1;
-    const name = String(r?.name ?? '').trim();
-    if (!name) { errors.push({ row: rowNo, msg: 'صف من غير اسم منتج' }); return; }
-    const dup = findProductByName(d.list('products'), name);
+    let row;
+    try { row = parseImportRow(r, rowNo); }
+    catch (e) { errors.push({ row: rowNo, msg: e instanceof AppError ? e.message : 'قيمة غير صحيحة' }); return; }
+    const dup = findProductByName(d.list('products'), row.name);
     if (dup) {
-      // An existing product that has never had a batch (an earlier import that wrote no stock) gets its
-      // opening stock now. A product with any batch history is never touched, so this cannot double-count.
+      // An existing product that has never had a batch (an earlier import that wrote no stock) is filled
+      // from this file, and corrected with this file's details. A product with any batch history is
+      // never touched, so this can neither double-count nor rewrite anything that already moved.
       const hasHistory = d.list('batches').some(b => b.productId === dup.id);
-      const q0 = rawQty(r), p0 = rawPrice(r);
-      if (!hasHistory && q0 > 0 && p0 != null) filled.push({ row: rowNo, name, existing: dup.name, productId: dup.id, qty: q0, price: p0 });
-      else skipped.push({ row: rowNo, name, existing: dup.name });
+      if (!hasHistory && row.qty > 0 && row.price != null) {
+        filled.push({ ...row, productId: dup.id, existing: dup.name, changes: importRowChanges(dup, row) });
+      } else skipped.push({ row: rowNo, name: row.name, existing: dup.name });
       return;
     }
-    try {
-      const raw = v => String(v ?? '').trim();
-      const upp = raw(r.upp) === '' ? 1 : toInt(raw(r.upp));
-      const qty = raw(r.qty) === '' ? 0 : toInt(raw(r.qty));
-      const price = raw(r.price) === '' ? null : toPi(raw(r.price));
-      if (upp < 1) throw new AppError('UPP', 'عدد الوحدات في العبوة لازم 1 فأكثر');
-      if (qty < 0) throw new AppError('QTY', 'الكمية بالسالب');
-      rows.push({
-        rowNo, name,
-        category: raw(r.category), latin: raw(r.latin),
-        note: [raw(r.note), raw(r.flag)].filter(Boolean).join(' — '),
-        // hold = the name, pack size or unit is not established, so no opening balance may be written for it
-        status: r.hold === true || r.status === 'hold' ? 'hold' : (r.status === 'ordered' ? 'ordered' : ''),
-        packUnit: raw(r.pack) || 'علبة', baseUnit: raw(r.base) || 'وحدة',
-        upp, qty, price,
-      });
-    } catch (e) {
-      errors.push({ row: rowNo, msg: e instanceof AppError ? e.message : 'قيمة غير صحيحة' });
-    }
+    rows.push(row);
   });
   if (errors.length) throw new AppError('LIST', `في ${errors.length} صف محتاج تصحيح`, { errors, skipped });
   const created = [], lines = [];
@@ -212,7 +243,11 @@ export function importProductList(d, list, { supplier = 'رصيد افتتاحي
     // every row gets its stock at his cost; a review or ordered badge never keeps it out of stock or the total
     if (r.qty > 0 && r.price != null) lines.push({ productId: p.id, packs: r.qty, costPack: r.price });
   }
-  for (const f of filled) lines.push({ productId: f.productId, packs: f.qty, costPack: f.price });
+  for (const f of filled) {
+    const cur = d.get('products', f.productId);
+    saveProduct(d, { ...cur, name: f.name, category: f.category, note: f.note, status: f.status, packUnit: f.packUnit, baseUnit: f.baseUnit, unitsPerPack: f.upp, pricePack: f.price });
+    lines.push({ productId: f.productId, packs: f.qty, costPack: f.price });
+  }
   let purchaseId = null, total = 0;
   if (lines.length) {
     total = lines.reduce((a, l) => a + l.costPack * l.packs, 0); // same arithmetic receivePurchase uses: costPack per pack x packs
