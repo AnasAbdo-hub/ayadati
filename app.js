@@ -598,10 +598,15 @@ A['pick-list'] = async () => {
   const withQty = fresh.filter(r => Number(r.qty) > 0);
   const noPrice = withQty.filter(r => r.price == null || String(r.price).trim() === '');
   const flagged = fresh.filter(r => String(r.flag || '').trim() !== '');
+  // Existing products with no batch history: the file fills their stock AND corrects their details.
+  const fills = L.importFillPreview(Object.values(S.products), Object.values(S.batches), list);
+  const changed = fills.filter(f => f.changes.length > 0);
   pendingList = list;
   $('#listPrev').innerHTML = `<div class="card"><h2>المراجعة</h2>
     <div class="ok">${fresh.length} صنف جديد هيتضاف · ${withQty.length - noPrice.length} منهم برصيد افتتاحي${ordered.length ? ` · ${ordered.length} عليهم علامة «عند المورد»` : ''}${held.length ? ` · ${held.length} عليهم علامة مراجعة` : ''}</div>
-    ${dups.length ? `<div class="warn" style="margin-top:8px">${dups.length} اسم موجود عندك وهيتخطى: ${dups.slice(0, 6).map(r => esc(r.name)).join(' · ')}${dups.length > 6 ? ' …' : ''}</div>` : ''}
+    ${changed.length ? `<div class="card" style="margin-top:8px;background:var(--ambl);border-color:#eadfbf"><b>${changed.length} صنف بياناته هتتغير من الملف (اتأكد إن ده صح قبل التأكيد):</b><div class="list" style="margin-top:6px">${changed.slice(0, 25).map(f => `<div class="item" style="cursor:default"><div class="grow"><div class="t">${esc(f.name)}</div><div class="s">${f.changes.map(c => esc(c.text)).join(' · ')}</div></div></div>`).join('')}${changed.length > 25 ? `<div class="hint">و ${changed.length - 25} كمان</div>` : ''}</div></div>` : ''}
+    ${fills.length ? `<div class="hint">${fills.length} صنف موجود عندك من غير رصيد، هيتحط له رصيد${changed.length ? ` (${fills.length - changed.length} منهم بياناتهم زي ما هي)` : ' وبياناته زي ما هي'}.</div>` : ''}
+    ${dups.length - fills.length > 0 ? `<div class="warn" style="margin-top:8px">${dups.length - fills.length} اسم موجود وعليه رصيد أو حركات وهيتخطى: ${dups.slice(0, 6).map(r => esc(r.name)).join(' · ')}${dups.length > 6 ? ' …' : ''}</div>` : ''}
     ${noPrice.length ? `<div class="warn" style="margin-top:8px">${noPrice.length} صنف كميته مكتوبة ومفيش له سعر: هيتضاف من غير رصيد.</div>` : ''}
     ${flagged.length ? `<div class="warn" style="margin-top:8px">${flagged.length} صنف عليهم ملاحظة مراجعة (الرصيد بيتحط عادي): ${flagged.slice(0, 8).map(r => esc(r.name)).join(' · ')}${flagged.length > 8 ? ' …' : ''}</div>` : ''}
     <button class="btn" data-a="do-import" style="margin-top:10px">تأكيد الاستيراد</button>
@@ -614,7 +619,7 @@ A['do-import'] = async () => {
   pendingList = null;
   const ordered = res.created.filter(p => p.status === 'ordered');
   const heldCreated = res.created.filter(p => p.status === 'hold');
-  sheet(`<h3>تم الاستيراد</h3><div class="ok">${res.created.length} صنف اتضاف${res.filled?.length ? ` · ${res.filled.length} صنف كان موجود من غير رصيد واتحط له رصيد` : ''}${res.skipped.length ? ` · ${res.skipped.length} اتخطى لأنهم موجودين وعليهم رصيد` : ''}${res.purchaseId ? ` · رصيد افتتاحي ${M(res.total)} ج` : ''}${ordered.length ? ` · ${ordered.length} مسجل عند المورد` : ''}${heldCreated.length ? ` · ${heldCreated.length} من غير رصيد لحد ما تراجع بياناته` : ''}</div>
+  sheet(`<h3>تم الاستيراد</h3><div class="ok">${res.created.length} صنف اتضاف${res.filled?.length ? ` · ${res.filled.length} صنف كان موجود من غير رصيد واتحط له رصيد${res.filled.some(f => f.changes?.length) ? ' واتصلحت بياناته' : ''}` : ''}${res.skipped.length ? ` · ${res.skipped.length} اتخطى لأنهم موجودين وعليهم رصيد` : ''}${res.purchaseId ? ` · رصيد افتتاحي ${M(res.total)} ج` : ''}${ordered.length ? ` · ${ordered.length} مسجل عند المورد` : ''}${heldCreated.length ? ` · ${heldCreated.length} من غير رصيد لحد ما تراجع بياناته` : ''}</div>
     <div class="list" style="margin-top:8px">${res.created.slice(0, 8).map(p => `<div class="item" style="cursor:default"><div class="grow"><div class="t">${esc(p.name)}</div><div class="s">${esc(p.category || 'بدون تصنيف')}</div></div></div>`).join('')}${res.created.length > 8 ? `<div class="hint">و ${res.created.length - 8} كمان</div>` : ''}</div>
     <button class="btn" data-a="bulk-go" style="margin-top:10px">روح للمخزون</button>`);
   rerender();
