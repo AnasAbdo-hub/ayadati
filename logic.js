@@ -181,6 +181,7 @@ function parseImportRow(r, rowNo) {
   if (qty < 0) throw new AppError('QTY', 'الكمية بالسالب');
   return {
     rowNo, name,
+    alias: raw(r.alias),
     category: raw(r.category), latin: raw(r.latin),
     note: [raw(r.note), raw(r.flag)].filter(Boolean).join(' — '),
     status: r.status === 'ordered' ? 'ordered' : (r.hold === true || r.status === 'hold' || r.mark === true ? 'hold' : ''),
@@ -207,10 +208,10 @@ export function importFillPreview(products, batches, list) {
   const out = [];
   for (const r of (Array.isArray(list) ? list : [])) {
     let row; try { row = parseImportRow(r, 0); } catch { continue; }
-    const dup = findProductByName(plist, row.name); if (!dup) continue;
+    const dup = findProductByName(plist, row.name) || (row.alias ? findProductByName(plist, row.alias) : null); if (!dup) continue;
     if (blist.some(b => b.productId === dup.id)) continue;   // has history: never rewritten
     if (!(row.qty > 0 && row.price != null)) continue;
-    out.push({ name: dup.name, changes: importRowChanges(dup, row), qty: row.qty, price: row.price });
+    out.push({ name: row.name, changes: importRowChanges(dup, row), qty: row.qty, price: row.price });
   }
   return out;
 }
@@ -223,8 +224,14 @@ export function importProductList(d, list, { supplier = 'رصيد افتتاحي
     let row;
     try { row = parseImportRow(r, rowNo); }
     catch (e) { errors.push({ row: rowNo, msg: e instanceof AppError ? e.message : 'قيمة غير صحيحة' }); return; }
-    const dup = findProductByName(d.list('products'), row.name);
+    // a row that was renamed in the list carries its old spelling, so the existing product is found
+    // and renamed rather than added a second time
+    const dup = findProductByName(d.list('products'), row.name) || (row.alias ? findProductByName(d.list('products'), row.alias) : null);
     if (dup) {
+      if (row.alias && dup.name !== row.name && findProductByName(d.list('products'), row.name) == null) {
+        d.put('products', { ...d.get('products', dup.id), name: row.name });
+        dup.name = row.name;
+      }
       // An existing product that has never had a batch (an earlier import that wrote no stock) is filled
       // from this file, and corrected with this file's details. A product with any batch history is
       // never touched, so this can neither double-count nor rewrite anything that already moved.
