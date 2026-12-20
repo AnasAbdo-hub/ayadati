@@ -175,14 +175,15 @@ function parseImportRow(r, rowNo) {
   if (!name) throw new AppError('NAME', 'صف من غير اسم منتج');
   const upp = raw(r.upp) === '' ? 1 : toInt(raw(r.upp));
   const qty = raw(r.qty) === '' ? 0 : toInt(raw(r.qty));
-  const price = raw(r.price) === '' ? null : toPi(raw(r.price));
+  let price = raw(r.price) === '' ? null : toPi(raw(r.price));
+  if (price === 0) price = null; // a zero in a list means "not recorded", not free
   if (upp < 1) throw new AppError('UPP', 'عدد الوحدات في العبوة لازم 1 فأكثر');
   if (qty < 0) throw new AppError('QTY', 'الكمية بالسالب');
   return {
     rowNo, name,
     category: raw(r.category), latin: raw(r.latin),
     note: [raw(r.note), raw(r.flag)].filter(Boolean).join(' — '),
-    status: r.hold === true || r.status === 'hold' || r.mark === true ? 'hold' : (r.status === 'ordered' ? 'ordered' : ''),
+    status: r.status === 'ordered' ? 'ordered' : (r.hold === true || r.status === 'hold' || r.mark === true ? 'hold' : ''),
     packUnit: raw(r.pack) || 'علبة', baseUnit: raw(r.base) || 'وحدة',
     upp, qty, price,
   };
@@ -240,8 +241,16 @@ export function importProductList(d, list, { supplier = 'رصيد افتتاحي
   for (const r of rows) {
     const p = saveProduct(d, { name: r.name, category: r.category, note: r.note, status: r.status, packUnit: r.packUnit, baseUnit: r.baseUnit, unitsPerPack: r.upp, pricePack: r.price });
     created.push(p);
-    // every row gets its stock at his cost; a review or ordered badge never keeps it out of stock or the total
-    if (r.qty > 0 && r.price != null) lines.push({ productId: p.id, packs: r.qty, costPack: r.price });
+    // every row gets its stock at his cost; a review or ordered badge never keeps it out of stock or the total.
+    // A row with no recorded price still gets its stock, with the cost left at zero and said so in the note.
+    if (r.qty > 0) {
+      if (r.price != null) lines.push({ productId: p.id, packs: r.qty, costPack: r.price });
+      else {
+        lines.push({ productId: p.id, packs: r.qty, costPack: 0 });
+        const cur = d.get('products', p.id);
+        if (!/السعر/.test(cur.note || '')) d.put('products', { ...cur, note: [cur.note, 'السعر مش متسجل — اكتبه'].filter(Boolean).join(' — ') });
+      }
+    }
   }
   for (const f of filled) {
     const cur = d.get('products', f.productId);
@@ -254,6 +263,43 @@ export function importProductList(d, list, { supplier = 'رصيد افتتاحي
     purchaseId = receivePurchase(d, { supplier, date, lines, paid: total, note });
   }
   return { created, skipped, filled, purchaseId, total, orderedCount: created.filter(p => p.status === 'ordered').length, heldCount: created.filter(p => p.status === 'hold').length };
+}
+
+// Correct the stock of one product from the product screen, in one step, with a written reason.
+// It is not a silent overwrite: the difference lands in the movement ledger like any other change.
+export function correctStock(d, { productId, location = 'clinic', newQty, reason, today = null }) {
+  const p = d.get('products', productId);
+  if (!p) throw new AppError('NOPROD', 'منتج غير موجود');
+  if (!Number.isInteger(newQty) || newQty < 0) throw new AppError('QTY', 'الرصيد الجديد لازم رقم صحيح من صفر فأكثر');
+  if (!String(reason ?? '').trim()) throw new AppError('NOTE', 'اكتب سبب التصحيح');
+  const bs = d.list('batches').filter(b => b.productId === productId && b.location === location);
+  const current = bs.reduce((a, b) => a + b.qty, 0);
+  let delta = newQty - current;
+  if (delta === 0) throw new AppError('SAME', 'الرصيد زي ما هو، مفيش حاجة تتغير');
+  const touched = [];
+  if (delta > 0) {
+    // add to the newest batch of this location; if there is none, open one at the last known cost
+    const newest = bs.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+    if (newest) { touched.push(adjustBatch(d, { batchId: newest.id, delta, reason, type: 'adjust' }).id); }
+    else {
+      const cost = p.pricePack ?? 0;
+      const bid = d.id('b');
+      const b = d.put('batches', { id: bid, lotId: bid, productId, location, batchNo: '', expiry: null, qty: delta, openQty: 0, openedAt: null, costPerPack: cost, purchaseId: null, createdAt: d.ctx.now() });
+      move(d, 'adjust', b, delta, null, { reason });
+      touched.push(bid);
+    }
+  } else {
+    let need = -delta;
+    const order = bs.filter(b => b.qty > 0).sort((a, b) => String(a.expiry || '9999').localeCompare(String(b.expiry || '9999')) || String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+    for (const b of order) {
+      if (!need) break;
+      const take = Math.min(need, b.qty);
+      adjustBatch(d, { batchId: b.id, delta: -take, reason, type: 'adjust' });
+      need -= take; touched.push(b.id);
+    }
+    if (need) throw new AppError('NEG', 'مينفعش الرصيد يبقى بالسالب');
+  }
+  return { from: current, to: newQty, delta, batches: touched };
 }
 
 export function unitPrice(p, unit) { // piasters per chosen unit
